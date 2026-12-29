@@ -1,0 +1,497 @@
+import {
+  CATEGORIES,
+  KENYAN_COUNTIES,
+  escapeHtml,
+  categoryLabel,
+  categoryImage,
+  formatKsh,
+  formatQty,
+} from "./constants.js";
+
+function gradeBadgeLabel(grade) {
+  const g = String(grade || "STANDARD").toUpperCase();
+  return g === "STANDARD" ? "Standard" : `Grade ${g}`;
+}
+
+export function getFilteredCatalog(state) {
+  const source = state.catalogLoadedFromServer && state.publicCatalog.length > 0
+    ? state.publicCatalog
+    : state.catalogLoadedFromServer && state.serverHasAnyCatalog
+      ? []
+      : state.publicCatalog;
+
+  const q = String(state.filters.query || "").trim().toLowerCase();
+  const cat = state.filters.category || "ALL";
+  const maxPrice = Number(state.filters.maxPrice || 0);
+  const onlyFavs = Boolean(state.filters.onlyFavorites);
+  const sort = state.filters.sort || "FEATURED";
+
+  const filtered = source.filter((item) => {
+    if (cat !== "ALL" && item.category !== cat) return false;
+    if (onlyFavs && !state.favorites.has(item.id)) return false;
+    if (maxPrice > 0 && Number(item.approvedPriceKsh || 0) > maxPrice) return false;
+    if (q) {
+      const hay = `${item.name || ""} ${item.shortDescription || ""} ${categoryLabel(item.category)} ${item.grade || ""}`.toLowerCase();
+      if (!hay.includes(q)) return false;
+    }
+    return true;
+  });
+
+  if (sort === "PRICE_ASC") {
+    filtered.sort((a, b) => Number(a.approvedPriceKsh || 0) - Number(b.approvedPriceKsh || 0));
+  } else if (sort === "PRICE_DESC") {
+    filtered.sort((a, b) => Number(b.approvedPriceKsh || 0) - Number(a.approvedPriceKsh || 0));
+  } else if (sort === "NAME_ASC") {
+    filtered.sort((a, b) => String(a.name || "").localeCompare(String(b.name || "")));
+  }
+  return filtered;
+}
+
+export function renderHomeView(state) {
+  const items = getFilteredCatalog(state);
+  const cartCount = state.cart.reduce((sum, line) => sum + Number(line.quantity || 0), 0);
+  const isSignedIn = Boolean(state.user);
+
+  const categoryChips = CATEGORIES.map((c) => {
+    const active = (state.filters.category || "ALL") === c.id;
+    return `<button type="button" class="chip ${active ? "is-active" : ""}" data-action="set-category" data-category="${escapeHtml(c.id)}">${escapeHtml(c.label)}</button>`;
+  }).join("");
+
+  const cardsHtml = items.length
+    ? items
+        .map((item) => {
+          const isFav = state.favorites.has(item.id);
+          const stock = Number(item.availableQuantity || 0);
+          return `
+            <article class="product-card" data-product-card="${escapeHtml(item.id)}">
+              <div class="product-media" data-action="open-product" data-id="${escapeHtml(item.id)}" role="button" tabindex="0" aria-label="View ${escapeHtml(item.name)}">
+                <img src="${escapeHtml(categoryImage(item.category))}" alt="${escapeHtml(item.name)}" loading="lazy" />
+                <span class="grade-badge">${escapeHtml(gradeBadgeLabel(item.grade))}</span>
+                <button
+                  type="button"
+                  class="fav-btn ${isFav ? "is-fav" : ""}"
+                  data-action="toggle-fav"
+                  data-id="${escapeHtml(item.id)}"
+                  aria-label="${isFav ? "Remove from favourites" : "Save to favourites"}"
+                  title="${isFav ? "Saved" : "Save"}"
+                >${isFav ? "♥" : "♡"}</button>
+              </div>
+              <div class="product-body">
+                <h3 class="product-name" data-action="open-product" data-id="${escapeHtml(item.id)}">${escapeHtml(item.name)}</h3>
+                <p class="product-meta">${escapeHtml(categoryLabel(item.category))} · ${formatQty(stock)} ${escapeHtml(item.unit)} avail.</p>
+                <p class="product-price">KSh ${formatKsh(item.approvedPriceKsh)} <span class="product-unit">/ ${escapeHtml(item.unit)}</span></p>
+                <button type="button" class="btn btn-primary btn-sm btn-block" data-action="quick-add" data-id="${escapeHtml(item.id)}">Add to Cart</button>
+              </div>
+            </article>
+          `;
+        })
+        .join("")
+    : `
+      <div class="card" style="grid-column: 1 / -1; text-align: center; padding: 28px 16px;">
+        <h3>No matching produce found</h3>
+        <p class="muted">Try another search term, switch category to All, or clear your filters.</p>
+        <div>
+          <button type="button" class="btn btn-outline btn-sm" data-action="clear-filters">Reset Filters</button>
+        </div>
+      </div>
+    `;
+
+  return `
+    <section class="hero">
+      <img src="assets/hero.jpg" alt="Fresh Kenyan farm produce" class="hero-img" />
+      <div class="hero-scrim"></div>
+      <div class="hero-content">
+        <span class="hero-eyebrow">Verified Live Marketplace</span>
+        <h1>Connecting Farmers. Empowering Markets.</h1>
+        <p>Browse quality-checked produce uploaded by verified Kenyan farmers, order directly from your phone, and track every delivery step in real time.</p>
+        <div class="hero-cta-row">
+          <button type="button" class="btn btn-gold" data-action="scroll-catalog">Shop Fresh Produce</button>
+          <button type="button" class="btn btn-outline" data-action="${isSignedIn ? "nav-portal" : "open-auth"}" data-mode="signup">
+            ${isSignedIn ? "Open My Portal" : "Join as Buyer or Farmer"}
+          </button>
+          ${cartCount > 0 ? `<button type="button" class="btn btn-primary" data-action="open-cart">Cart (${cartCount})</button>` : ""}
+        </div>
+      </div>
+    </section>
+
+    <div class="trust-strip" aria-label="Marketplace standards">
+      <span class="trust-chip">✓ Verified Produce Only</span>
+      <span class="trust-chip">✓ Transparent KSh Pricing</span>
+      <span class="trust-chip">✓ 47 Kenyan Counties</span>
+      <span class="trust-chip">✓ iPhone &amp; Android Ready</span>
+    </div>
+
+    <section id="catalog-section">
+      <div class="toolbar">
+        <div class="toolbar-row">
+          <input
+            type="search"
+            id="catalog-search"
+            class="search-input"
+            placeholder="Search tomatoes, maize, avocados, eggs…"
+            value="${escapeHtml(state.filters.query || "")}"
+            aria-label="Search produce"
+            autocomplete="off"
+          />
+          <select id="catalog-sort" class="select" style="max-width: 220px;" aria-label="Sort produce">
+            <option value="FEATURED" ${(state.filters.sort || "FEATURED") === "FEATURED" ? "selected" : ""}>Sort: Featured</option>
+            <option value="PRICE_ASC" ${state.filters.sort === "PRICE_ASC" ? "selected" : ""}>Price: Low to High</option>
+            <option value="PRICE_DESC" ${state.filters.sort === "PRICE_DESC" ? "selected" : ""}>Price: High to Low</option>
+            <option value="NAME_ASC" ${state.filters.sort === "NAME_ASC" ? "selected" : ""}>Name: A–Z</option>
+          </select>
+          <select id="catalog-max-price" class="select" style="max-width: 190px;" aria-label="Maximum price">
+            <option value="0" ${!Number(state.filters.maxPrice) ? "selected" : ""}>Any Price</option>
+            <option value="150" ${Number(state.filters.maxPrice) === 150 ? "selected" : ""}>Up to KSh 150</option>
+            <option value="500" ${Number(state.filters.maxPrice) === 500 ? "selected" : ""}>Up to KSh 500</option>
+            <option value="1500" ${Number(state.filters.maxPrice) === 1500 ? "selected" : ""}>Up to KSh 1,500</option>
+            <option value="5000" ${Number(state.filters.maxPrice) === 5000 ? "selected" : ""}>Up to KSh 5,000</option>
+          </select>
+          <button
+            type="button"
+            class="chip ${state.filters.onlyFavorites ? "is-active" : ""}"
+            data-action="toggle-only-favs"
+          >♥ Saved (${state.favorites.size})</button>
+        </div>
+        <div class="chip-scroll" role="tablist" aria-label="Categories">
+          ${categoryChips}
+        </div>
+      </div>
+
+      <div class="section-header">
+        <h2>Fresh Produce (${items.length})</h2>
+        ${!state.catalogLoadedFromServer ? `<span class="muted small">Connecting to live catalog…</span>` : `<span class="badge badge-green">Live Stock</span>`}
+      </div>
+
+      <div class="product-grid">
+        ${cardsHtml}
+      </div>
+    </section>
+
+    <section class="section">
+      <div class="section-header">
+        <h2>How Verification Works</h2>
+      </div>
+      <div class="steps-grid">
+        <div class="card">
+          <span class="step-num">1</span>
+          <h3>Farmer Uploads Harvest</h3>
+          <p class="muted">Approved Kenyan farmers submit harvest quantity, grade, county, and harvest date directly in their portal.</p>
+        </div>
+        <div class="card">
+          <span class="step-num">2</span>
+          <h3>Team Verifies Quality &amp; Pricing</h3>
+          <p class="muted">AgriConnect operations inspect every batch, record handling costs, and approve a fair market selling price.</p>
+        </div>
+        <div class="card">
+          <span class="step-num">3</span>
+          <h3>Listed Live for Buyers</h3>
+          <p class="muted">Verified produce appears immediately on the marketplace for Android and iPhone Safari buyers to order.</p>
+        </div>
+      </div>
+    </section>
+
+    <footer class="app-footer">
+      <p><strong>AgriConnect Kenya</strong> — Same live marketplace on Android &amp; web.</p>
+      <p>On iPhone Safari: tap <strong>Share → Add to Home Screen</strong> to install AgriConnect like an app.</p>
+    </footer>
+  `;
+}
+
+export function renderProductModalHtml(product, state) {
+  const isFav = state.favorites.has(product.id);
+  const maxQty = Math.max(1, Math.floor(Number(product.availableQuantity || 1)));
+  return `
+    <div class="modal-backdrop" data-action="close-modal-backdrop">
+      <div class="modal-sheet" role="dialog" aria-modal="true" aria-label="${escapeHtml(product.name)}">
+        <div class="modal-header">
+          <div>
+            <span class="badge badge-green">${escapeHtml(gradeBadgeLabel(product.grade))} · Verified</span>
+            <h2 style="margin-top: 6px;">${escapeHtml(product.name)}</h2>
+          </div>
+          <button type="button" class="modal-close" data-action="close-modal" aria-label="Close">×</button>
+        </div>
+        <img
+          src="${escapeHtml(categoryImage(product.category))}"
+          alt="${escapeHtml(product.name)}"
+          style="width: 100%; aspect-ratio: 16 / 10; object-fit: cover; border-radius: 14px;"
+        />
+        <div class="row-between">
+          <div>
+            <p style="font-size: 1.45rem; font-weight: 800; color: var(--forest);">
+              KSh ${formatKsh(product.approvedPriceKsh)}
+              <span class="product-unit">/ ${escapeHtml(product.unit)}</span>
+            </p>
+            <p class="muted small">${escapeHtml(categoryLabel(product.category))} · ${formatQty(product.availableQuantity)} ${escapeHtml(product.unit)} available</p>
+          </div>
+          <button type="button" class="btn btn-outline btn-sm" data-action="toggle-fav" data-id="${escapeHtml(product.id)}">
+            ${isFav ? "♥ Saved" : "♡ Save"}
+          </button>
+        </div>
+        <p class="muted">${escapeHtml(product.shortDescription || "Quality-checked Kenyan farm produce verified by the AgriConnect team.")}</p>
+        <div class="card-subtle small">
+          Verified after farmer upload and quality inspection before listing live.
+        </div>
+        <form id="product-add-form" class="row" data-product-id="${escapeHtml(product.id)}">
+          <div class="field" style="width: 120px;">
+            <label for="detail-qty">Quantity</label>
+            <input id="detail-qty" name="quantity" type="number" class="input" min="1" max="${maxQty}" value="1" required />
+          </div>
+          <button type="submit" class="btn btn-primary" style="flex: 1; margin-top: 20px;">Add to Cart</button>
+        </form>
+      </div>
+    </div>
+  `;
+}
+
+export function renderCartModalHtml(state) {
+  const subtotal = state.cart.reduce(
+    (sum, item) => sum + Math.round(Number(item.listing.approvedPriceKsh || 0)) * Number(item.quantity || 0),
+    0
+  );
+  const canPayAfterDelivery = Boolean(state.buyerProfile?.allowPayAfterDelivery);
+  const defaultCounty = state.buyerProfile?.county || "Nairobi";
+  const defaultPhone = state.buyerProfile?.phoneE164 || "";
+  const cfg = state.paymentConfig;
+
+  const linesHtml = state.cart.length
+    ? state.cart
+        .map((item) => {
+          const lineTotal = Math.round(Number(item.listing.approvedPriceKsh || 0)) * Number(item.quantity || 0);
+          return `
+            <div class="card-subtle row-between">
+              <div style="min-width: 0; flex: 1;">
+                <p class="bold">${escapeHtml(item.listing.name)}</p>
+                <p class="muted small">KSh ${formatKsh(item.listing.approvedPriceKsh)} / ${escapeHtml(item.listing.unit)} · ${escapeHtml(gradeBadgeLabel(item.listing.grade))}</p>
+                <p class="small bold" style="color: var(--forest); margin-top: 2px;">Line: KSh ${formatKsh(lineTotal)}</p>
+              </div>
+              <div class="row">
+                <button type="button" class="btn btn-outline btn-sm" data-action="cart-dec" data-id="${escapeHtml(item.listing.id)}" aria-label="Decrease quantity">−</button>
+                <span class="bold" style="min-width: 24px; text-align: center;">${Number(item.quantity || 0)}</span>
+                <button type="button" class="btn btn-outline btn-sm" data-action="cart-inc" data-id="${escapeHtml(item.listing.id)}" aria-label="Increase quantity">+</button>
+                <button type="button" class="btn btn-danger-outline btn-sm" data-action="cart-remove" data-id="${escapeHtml(item.listing.id)}" aria-label="Remove item">×</button>
+              </div>
+            </div>
+          `;
+        })
+        .join("")
+    : `<div class="card-subtle" style="text-align: center; padding: 20px;"><p class="muted">Your cart is empty. Browse fresh produce to add items.</p></div>`;
+
+  const countyOptions = KENYAN_COUNTIES.map(
+    (c) => `<option value="${escapeHtml(c)}" ${c === defaultCounty ? "selected" : ""}>${escapeHtml(c)}</option>`
+  ).join("");
+
+  const paymentInstructionsHtml = cfg
+    ? `
+      <div class="card-subtle small stack" style="gap: 4px;">
+        <p class="bold" style="color: var(--forest);">Official Payment Instructions</p>
+        ${cfg.paybillNumber ? `<p>M-Pesa Paybill: <strong>${escapeHtml(cfg.paybillNumber)}</strong>${cfg.accountRefHint ? ` · Account: <strong>${escapeHtml(cfg.accountRefHint)}</strong>` : ""}</p>` : ""}
+        ${cfg.tillNumber ? `<p>M-Pesa Till: <strong>${escapeHtml(cfg.tillNumber)}</strong></p>` : ""}
+        ${cfg.bankName ? `<p>Bank: <strong>${escapeHtml(cfg.bankName)}</strong>${cfg.bankAccountNumber ? ` · A/C: <strong>${escapeHtml(cfg.bankAccountNumber)}</strong>` : ""}</p>` : ""}
+      </div>
+    `
+    : `
+      <div class="card-subtle small">
+        Paybill and delivery instructions are confirmed in your Buyer Orders panel after placing your order.
+      </div>
+    `;
+
+  return `
+    <div class="modal-backdrop" data-action="close-modal-backdrop">
+      <div class="modal-sheet" role="dialog" aria-modal="true" aria-label="Your Cart and Checkout">
+        <div class="modal-header">
+          <h2>Your Cart (${state.cart.reduce((s, l) => s + Number(l.quantity || 0), 0)})</h2>
+          <button type="button" class="modal-close" data-action="close-modal" aria-label="Close">×</button>
+        </div>
+
+        <div class="stack">${linesHtml}</div>
+
+        ${
+          state.cart.length
+            ? `
+          <div class="row-between" style="padding: 8px 0; border-top: 1px solid var(--line); border-bottom: 1px solid var(--line);">
+            <span class="bold">Order Subtotal</span>
+            <span style="font-size: 1.25rem; font-weight: 800; color: var(--forest);">KSh ${formatKsh(subtotal)}</span>
+          </div>
+
+          ${
+            !state.user
+              ? `
+            <div class="card-subtle stack">
+              <p class="bold">Sign in to complete your order</p>
+              <p class="muted small">Your cart stays saved on this device while you sign in or create a buyer account.</p>
+              <div class="row-wrap">
+                <button type="button" class="btn btn-primary" data-action="open-auth" data-mode="signin">Sign In</button>
+                <button type="button" class="btn btn-outline" data-action="open-auth" data-mode="signup">Create Account</button>
+              </div>
+            </div>
+          `
+              : `
+            <form id="checkout-form" class="stack">
+              <div class="form-grid">
+                <div class="field">
+                  <label for="co-address">Delivery Address</label>
+                  <input id="co-address" name="deliveryAddress" class="input" placeholder="Estate, street, building or town" required />
+                </div>
+                <div class="field">
+                  <label for="co-county">County</label>
+                  <select id="co-county" name="deliveryCounty" class="select">${countyOptions}</select>
+                </div>
+                <div class="field">
+                  <label for="co-phone">Kenyan Phone</label>
+                  <input id="co-phone" name="deliveryPhone" class="input" type="tel" placeholder="0712 345 678" value="${escapeHtml(defaultPhone)}" required />
+                </div>
+                <div class="field">
+                  <label for="co-method">Fulfilment Method</label>
+                  <select id="co-method" name="deliveryMethod" class="select">
+                    <option value="DELIVERY">Direct Delivery</option>
+                    <option value="PICKUP">Depot Pickup</option>
+                    <option value="COURIER">County Courier</option>
+                  </select>
+                </div>
+                <div class="field">
+                  <label for="co-plan">Payment Plan</label>
+                  <select id="co-plan" name="paymentPlan" class="select">
+                    <option value="FULL">Pay Full Amount</option>
+                    <option value="DEPOSIT">50% Deposit</option>
+                    ${canPayAfterDelivery ? `<option value="PAY_AFTER_DELIVERY">Pay After Delivery (Approved)</option>` : ""}
+                  </select>
+                </div>
+                <div class="field">
+                  <label for="co-channel">Payment Channel</label>
+                  <select id="co-channel" name="paymentChannel" class="select">
+                    <option value="MPESA_PAYBILL">M-Pesa Paybill</option>
+                    <option value="BANK_TRANSFER">Bank Transfer</option>
+                  </select>
+                </div>
+              </div>
+              <div class="field">
+                <label for="co-notes">Delivery Notes (Optional)</label>
+                <textarea id="co-notes" name="deliveryNotes" class="textarea" placeholder="Preferred time, gate contact, crate instructions…"></textarea>
+              </div>
+              ${paymentInstructionsHtml}
+              <button type="submit" class="btn btn-primary btn-block" ${state.busy ? "disabled" : ""}>
+                ${state.busy ? "Placing Order…" : `Place Order — KSh ${formatKsh(subtotal)}`}
+              </button>
+            </form>
+          `
+          }
+        `
+            : ""
+        }
+      </div>
+    </div>
+  `;
+}
+
+export function renderAuthModalHtml(state) {
+  const mode = state.authMode === "signup" ? "signup" : "signin";
+  const role = state.authRole === "FARMER" ? "FARMER" : "BUYER";
+
+  return `
+    <div class="modal-backdrop" data-action="close-modal-backdrop">
+      <div class="modal-sheet" role="dialog" aria-modal="true" aria-label="${mode === "signup" ? "Create Account" : "Sign In"}">
+        <div class="modal-header">
+          <div>
+            <h2>${mode === "signup" ? "Create AgriConnect Account" : "Welcome Back"}</h2>
+            <p class="muted small">Same account works on Android and iPhone Safari.</p>
+          </div>
+          <button type="button" class="modal-close" data-action="close-modal" aria-label="Close">×</button>
+        </div>
+
+        <div class="tabs">
+          <button type="button" class="tab-btn ${mode === "signin" ? "is-active" : ""}" data-action="set-auth-mode" data-mode="signin">Sign In</button>
+          <button type="button" class="tab-btn ${mode === "signup" ? "is-active" : ""}" data-action="set-auth-mode" data-mode="signup">Create Account</button>
+        </div>
+
+        <form id="auth-form" class="stack" data-mode="${mode}">
+          ${
+            mode === "signup"
+              ? `
+            <div class="stack" style="gap: 6px;">
+              <span class="small bold muted">I am joining as a:</span>
+              <div class="row">
+                <button type="button" class="chip ${role === "BUYER" ? "is-active" : ""}" data-action="set-auth-role" data-role="BUYER">Buyer / Business</button>
+                <button type="button" class="chip ${role === "FARMER" ? "is-active" : ""}" data-action="set-auth-role" data-role="FARMER">Farmer / Supplier</button>
+              </div>
+            </div>
+            <div class="field">
+              <label for="auth-name">Full Name</label>
+              <input id="auth-name" name="fullName" class="input" placeholder="e.g. Wanjiku Ndirangu" autocomplete="name" required />
+            </div>
+          `
+              : ""
+          }
+          <div class="field">
+            <label for="auth-email">Email Address</label>
+            <input id="auth-email" name="email" type="email" class="input" placeholder="name@gmail.com" autocomplete="email" required />
+          </div>
+          <div class="field">
+            <label for="auth-password">Password</label>
+            <input id="auth-password" name="password" type="password" class="input" placeholder="${mode === "signup" ? "At least 6 characters" : "Enter password"}" autocomplete="${mode === "signup" ? "new-password" : "current-password"}" required />
+          </div>
+          ${
+            mode === "signup"
+              ? `
+            <div class="field">
+              <label for="auth-confirm">Confirm Password</label>
+              <input id="auth-confirm" name="confirmPassword" type="password" class="input" placeholder="Re-enter password" autocomplete="new-password" required />
+            </div>
+          `
+              : ""
+          }
+          <button type="submit" class="btn btn-primary btn-block" ${state.busy ? "disabled" : ""}>
+            ${state.busy ? "Please wait…" : mode === "signup" ? "Create Account" : "Sign In"}
+          </button>
+        </form>
+
+        ${
+          mode === "signin"
+            ? `<button type="button" class="btn btn-outline btn-sm" data-action="forgot-password">Forgot Password?</button>`
+            : `<p class="muted small">We'll automatically send a verification link to your email after sign-up.</p>`
+        }
+
+        <div class="row-between" style="color: var(--muted); font-size: 0.8rem;">
+          <span style="flex: 1; height: 1px; background: var(--line);"></span>
+          <span>or</span>
+          <span style="flex: 1; height: 1px; background: var(--line);"></span>
+        </div>
+
+        <button type="button" class="btn btn-outline btn-block" data-action="google-signin" ${state.busy ? "disabled" : ""}>
+          Continue with Google
+        </button>
+      </div>
+    </div>
+  `;
+}
+
+export function renderVerifyEmailView(user) {
+  return `
+    <section class="card" style="max-width: 520px; margin: 28px auto; text-align: center; padding: 26px 20px;">
+      <span class="badge badge-amber" style="align-self: center;">Email Verification Required</span>
+      <h2>Verify Your Email to Continue</h2>
+      <p class="muted">We automatically sent a verification link to <strong>${escapeHtml(user?.email || "your inbox")}</strong>. Open the link on your phone or computer, then tap below.</p>
+      <button type="button" class="btn btn-primary btn-block" data-action="check-email-verified">I've Verified — Continue</button>
+      <button type="button" class="btn btn-outline btn-block" data-action="sign-out">Sign Out</button>
+    </section>
+  `;
+}
+
+export function renderRoleSelectionView(user) {
+  return `
+    <section class="card" style="max-width: 520px; margin: 28px auto; padding: 24px 20px;">
+      <h2>Complete Your Account</h2>
+      <p class="muted">Signed in as <strong>${escapeHtml(user?.email || "")}</strong>. Choose how you'll use AgriConnect Kenya.</p>
+      <form id="role-select-form" class="stack">
+        <div class="field">
+          <label for="rs-name">Full Name</label>
+          <input id="rs-name" name="displayName" class="input" value="${escapeHtml(user?.displayName || "")}" required />
+        </div>
+        <div class="row-wrap">
+          <button type="submit" name="role" value="BUYER" class="btn btn-primary" style="flex: 1;">I'm a Buyer</button>
+          <button type="submit" name="role" value="FARMER" class="btn btn-gold" style="flex: 1;">I'm a Farmer</button>
+        </div>
+      </form>
+      <button type="button" class="btn btn-outline btn-sm" data-action="sign-out">Sign Out</button>
+    </section>
+  `;
+}

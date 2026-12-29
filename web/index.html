@@ -1,0 +1,48 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+    <title>AgriConnect Kenya — Verified Farm Produce Marketplace</title>
+    <meta name="description" content="Connecting Farmers. Empowering Markets. Browse verified Kenyan farm produce, place orders, upload harvests, and manage stock directly from your browser." />
+    <meta name="theme-color" content="#14452f" />
+    <!-- iOS Safari PWA ("Add to Home Screen") -->
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-status-bar-style" content="default" />
+    <meta name="apple-mobile-web-app-title" content="AgriConnect" />
+    <link rel="apple-touch-icon" href="assets/logo.jpg" />
+    <link rel="icon" type="image/jpeg" href="assets/logo.jpg" />
+    <link rel="manifest" href="manifest.webmanifest" />
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=Plus+Jakarta+Sans:wght@700;800&display=swap" rel="stylesheet" />
+    <link rel="stylesheet" href="styles.css" />
+  </head>
+  <body>
+    <div id="popup-host" class="popup-host" aria-live="polite"></div>
+
+    <header class="app-header">
+      <div class="header-inner">
+        <button type="button" class="brand-btn" data-nav="home">
+          <img src="assets/logo.jpg" alt="AgriConnect Kenya logo" class="brand-logo" />
+          <span>
+            <span class="brand-title">AgriConnect Kenya <span class="live-pill">LIVE</span></span>
+            <span class="brand-sub">Connecting Farmers. Empowering Markets.</span>
+          </span>
+        </button>
+        <div class="header-actions" id="header-actions"></div>
+      </div>
+    </header>
+
+    <main id="app-main" class="app-main">
+      <div class="card">
+        <p class="muted">Loading AgriConnect Kenya…</p>
+      </div>
+    </main>
+
+    <nav id="bottom-nav" class="bottom-nav" aria-label="Primary navigation"></nav>
+    <div id="modal-root"></div>
+
+    <script type="module" src="js/app.js"></script>
+  </body>
+</html>

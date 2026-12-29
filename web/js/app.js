@@ -1,0 +1,1322 @@
+import {
+  onAuthStateChanged,
+  getRedirectResult,
+} from "https://www.gstatic.com/firebasejs/11.6.0/firebase-auth.js";
+import { auth } from "./firebase-config.js";
+import {
+  COLLECTIONS,
+  BUNDLED_LIVE_CATALOG,
+  escapeHtml,
+  formatKsh,
+  calculateProductPricing,
+} from "./constants.js";
+import { showSuccess, showError } from "./popup.js";
+import {
+  signUpEmail,
+  signInEmail,
+  signInWithGoogleSafariSafe,
+  requestPasswordReset,
+  signOutCurrentUser,
+  isVerifiedBootstrapAdmin,
+  registerUserRole,
+  subscribePublicCatalog,
+  subscribeAllCatalogForAdmin,
+  subscribePaymentConfig,
+  subscribeDoc,
+  subscribeCollection,
+  toggleFavoriteItem,
+  saveBuyerProfile,
+  placeOrderAtomic,
+  fileBuyerComplaint,
+  markBuyerNotificationsRead,
+  saveFarmerProfile,
+  submitFarmerProduce,
+  reviewFarmer,
+  toggleBuyerPayAfterDelivery,
+  acceptSubmission,
+  rejectSubmission,
+  recordFarmerPayout,
+  upsertManagedProduct,
+  deleteManagedProduct,
+  updateOrderStatus,
+  resolveDispute,
+  upsertStaffMember,
+  toggleStaffActive,
+  updateSupportTicket,
+  syncStarterCatalogAndDirectory,
+} from "./data.js";
+import { downloadCsv, formatEatDateKey } from "./analytics.js";
+import {
+  renderHomeView,
+  renderProductModalHtml,
+  renderCartModalHtml,
+  renderAuthModalHtml,
+  renderVerifyEmailView,
+  renderRoleSelectionView,
+} from "./views-public.js";
+import {
+  renderBuyerPortal,
+  renderFarmerPortal,
+  getAllowedAdminTabs,
+  renderAdminPortal,
+  renderProductEditorModalHtml,
+  buildPricingPreviewInnerHtml,
+} from "./views-portals.js";
+
+const CART_STORAGE_KEY = "agriconnect_cart_v1";
+
+function loadSavedCart() {
+  try {
+    const raw = window.localStorage.getItem(CART_STORAGE_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed) ? parsed.filter((x) => x?.listing?.id && x.quantity > 0) : [];
+  } catch {
+    return [];
+  }
+}
+
+function saveCart(cart) {
+  try {
+    window.localStorage.setItem(CART_STORAGE_KEY, JSON.stringify(cart));
+  } catch {
+    // Ignore storage quota / private mode failures
+  }
+}
+
+const state = {
+  route: "home", // "home" | "portal"
+  user: null,
+  authReady: false,
+  userAccount: null,
+  adminDoc: null,
+  staffDoc: null,
+  adminAccess: null, // { isSuperAdmin: boolean, duties: string[] } | null
+  buyerProfile: null,
+  buyerOrders: [],
+  buyerNotifications: [],
+  buyerComplaints: [],
+  farmerProfile: null,
+  farmerSubmissions: [],
+  adminCatalog: [],
+  adminBatches: [],
+  adminFarmers: [],
+  adminBuyers: [],
+  adminSubmissions: [],
+  adminOrders: [],
+  adminComplaints: [],
+  adminReceipts: [],
+  adminStaff: [],
+  adminUserAccounts: [],
+  adminTickets: [],
+  favorites: new Set(),
+  publicCatalog: [...BUNDLED_LIVE_CATALOG],
+  catalogLoadedFromServer: false,
+  serverHasAnyCatalog: false,
+  paymentConfig: null,
+  cart: loadSavedCart(),
+  filters: {
+    query: "",
+    category: "ALL",
+    sort: "FEATURED",
+    maxPrice: 0,
+    onlyFavorites: false,
+  },
+  modal: null, // { type, ... }
+  authMode: "signin",
+  authRole: "BUYER",
+  buyerTab: "orders",
+  farmerTab: "profile",
+  adminTab: "overview",
+  analyticsRange: "ALL",
+  adminFarmerFilter: "ALL",
+  busy: false,
+};
+
+let userUnsubs = [];
+let adminUnsubs = [];
+let activeAdminKey = "";
+
+function clearUnsubs(list) {
+  while (list.length) {
+    const fn = list.pop();
+    try {
+      fn?.();
+    } catch {
+      // Ignore cleanup errors
+    }
+  }
+}
+
+function computeAdminAccess() {
+  const user = state.user;
+  if (!user) return null;
+  if (isVerifiedBootstrapAdmin(user) || Boolean(state.adminDoc)) {
+    return { isSuperAdmin: true, duties: [] };
+  }
+  if (state.staffDoc && state.staffDoc.active !== false) {
+    const duties = Array.isArray(state.staffDoc.duties) ? state.staffDoc.duties : [];
+    if (duties.length > 0) return { isSuperAdmin: false, duties };
+  }
+  return null;
+}
+
+function refreshAdminSubscriptions() {
+  state.adminAccess = computeAdminAccess();
+  const key = state.adminAccess
+    ? `${state.user?.uid}|${state.adminAccess.isSuperAdmin}|${state.adminAccess.duties.join(",")}`
+    : "";
+  if (key === activeAdminKey) return;
+  activeAdminKey = key;
+  clearUnsubs(adminUnsubs);
+  state.adminCatalog = [];
+  state.adminBatches = [];
+  state.adminFarmers = [];
+  state.adminBuyers = [];
+  state.adminSubmissions = [];
+  state.adminOrders = [];
+  state.adminComplaints = [];
+  state.adminReceipts = [];
+  state.adminStaff = [];
+  state.adminUserAccounts = [];
+  state.adminTickets = [];
+
+  if (!state.adminAccess) return;
+  const isCeo = state.adminAccess.isSuperAdmin;
+  const duties = new Set(state.adminAccess.duties || []);
+
+  if (isCeo || duties.has("STOCK_AND_PRICING")) {
+    adminUnsubs.push(
+      subscribeAllCatalogForAdmin((items) => {
+        state.adminCatalog = items;
+        if (state.route === "portal") render();
+      })
+    );
+  }
+  if (isCeo || duties.has("STOCK_AND_PRICING") || duties.has("ORDERS_AND_DISPATCH") || duties.has("ANALYTICS_AND_REPORTS")) {
+    adminUnsubs.push(
+      subscribeCollection(COLLECTIONS.ADMIN_BATCHES, (items) => {
+        state.adminBatches = items;
+        if (state.route === "portal") render();
+      })
+    );
+  }
+  if (isCeo || duties.has("FARMER_VERIFICATION")) {
+    adminUnsubs.push(
+      subscribeCollection(COLLECTIONS.FARMER_PROFILES, (items) => {
+        state.adminFarmers = items;
+        if (state.route === "portal") render();
+      })
+    );
+  }
+  if (isCeo || duties.has("PAYMENTS_AND_BILLING") || duties.has("ORDERS_AND_DISPATCH") || duties.has("ANALYTICS_AND_REPORTS")) {
+    adminUnsubs.push(
+      subscribeCollection(COLLECTIONS.BUYER_PROFILES, (items) => {
+        state.adminBuyers = items;
+        if (state.route === "portal") render();
+      })
+    );
+  }
+  if (isCeo || duties.has("STOCK_AND_PRICING") || duties.has("ANALYTICS_AND_REPORTS")) {
+    adminUnsubs.push(
+      subscribeCollection(COLLECTIONS.FARMER_SUBMISSIONS, (items) => {
+        state.adminSubmissions = items;
+        if (state.route === "portal") render();
+      })
+    );
+  }
+  if (isCeo || duties.has("ORDERS_AND_DISPATCH") || duties.has("PAYMENTS_AND_BILLING") || duties.has("STOCK_AND_PRICING") || duties.has("ANALYTICS_AND_REPORTS")) {
+    adminUnsubs.push(
+      subscribeCollection(COLLECTIONS.BUYER_ORDERS, (items) => {
+        state.adminOrders = items;
+        if (state.route === "portal") render();
+      })
+    );
+  }
+  if (isCeo || duties.has("ORDERS_AND_DISPATCH")) {
+    adminUnsubs.push(
+      subscribeCollection(COLLECTIONS.BUYER_COMPLAINTS, (items) => {
+        state.adminComplaints = items;
+        if (state.route === "portal") render();
+      })
+    );
+  }
+  if (isCeo || duties.has("PAYMENTS_AND_BILLING") || duties.has("ANALYTICS_AND_REPORTS")) {
+    adminUnsubs.push(
+      subscribeCollection(COLLECTIONS.PAYMENT_RECEIPTS, (items) => {
+        state.adminReceipts = items;
+        if (state.route === "portal") render();
+      })
+    );
+  }
+  if (isCeo || duties.has("SUPPORT_AND_EXTENSION")) {
+    adminUnsubs.push(
+      subscribeCollection(COLLECTIONS.SUPPORT_TICKETS, (items) => {
+        state.adminTickets = items;
+        if (state.route === "portal") render();
+      })
+    );
+  }
+  if (isCeo) {
+    adminUnsubs.push(
+      subscribeCollection(COLLECTIONS.STAFF_MEMBERS, (items) => {
+        state.adminStaff = items;
+        if (state.route === "portal") render();
+      }),
+      subscribeCollection(COLLECTIONS.USER_ACCOUNTS, (items) => {
+        state.adminUserAccounts = items;
+        if (state.route === "portal") render();
+      })
+    );
+  }
+
+  const allowed = getAllowedAdminTabs(state.adminAccess);
+  if (allowed.length && !allowed.includes(state.adminTab)) {
+    state.adminTab = allowed[0];
+  }
+}
+
+function attachUserSubscriptions(user) {
+  clearUnsubs(userUnsubs);
+  clearUnsubs(adminUnsubs);
+  activeAdminKey = "";
+  state.userAccount = null;
+  state.adminDoc = null;
+  state.staffDoc = null;
+  state.adminAccess = null;
+  state.buyerProfile = null;
+  state.buyerOrders = [];
+  state.buyerNotifications = [];
+  state.buyerComplaints = [];
+  state.farmerProfile = null;
+  state.farmerSubmissions = [];
+  state.favorites = new Set();
+
+  if (!user) return;
+
+  userUnsubs.push(
+    subscribeDoc(COLLECTIONS.USER_ACCOUNTS, user.uid, (d) => {
+      state.userAccount = d;
+      render();
+    }),
+    subscribeDoc(COLLECTIONS.ADMINS, user.uid, (d) => {
+      state.adminDoc = d;
+      refreshAdminSubscriptions();
+      render();
+    }),
+    subscribeDoc(COLLECTIONS.STAFF_MEMBERS, user.uid, (d) => {
+      state.staffDoc = d;
+      refreshAdminSubscriptions();
+      render();
+    }),
+    subscribeDoc(COLLECTIONS.BUYER_PROFILES, user.uid, (d) => {
+      state.buyerProfile = d;
+      render();
+    }),
+    subscribeDoc(COLLECTIONS.BUYER_FAVORITES, user.uid, (d) => {
+      const ids = Array.isArray(d?.listingIds) ? d.listingIds : [];
+      state.favorites = new Set(ids);
+      render();
+    }),
+    subscribeCollection(COLLECTIONS.BUYER_ORDERS, (items) => {
+      state.buyerOrders = items;
+      if (state.route === "portal") render();
+    }, "buyerUid", user.uid),
+    subscribeCollection(COLLECTIONS.BUYER_NOTIFICATIONS, (items) => {
+      state.buyerNotifications = items;
+      if (state.route === "portal") render();
+    }, "buyerUid", user.uid),
+    subscribeCollection(COLLECTIONS.BUYER_COMPLAINTS, (items) => {
+      state.buyerComplaints = items;
+      if (state.route === "portal") render();
+    }, "buyerUid", user.uid),
+    subscribeDoc(COLLECTIONS.FARMER_PROFILES, user.uid, (d) => {
+      state.farmerProfile = d;
+      render();
+    }),
+    subscribeCollection(COLLECTIONS.FARMER_SUBMISSIONS, (items) => {
+      state.farmerSubmissions = items;
+      if (state.route === "portal") render();
+    }, "farmerUid", user.uid)
+  );
+
+  refreshAdminSubscriptions();
+}
+
+function isPasswordUserUnverified(user) {
+  if (!user) return false;
+  const usesPassword = (user.providerData || []).some((p) => p?.providerId === "password");
+  return usesPassword && !user.emailVerified;
+}
+
+function renderCustomActionModal(modal) {
+  if (modal.type === "confirm-delete") {
+    return `
+      <div class="modal-backdrop" data-action="close-modal-backdrop">
+        <div class="modal-sheet" role="dialog" aria-modal="true" aria-label="Delete Product" style="max-width: 440px;">
+          <div class="modal-header">
+            <h3>Delete Product?</h3>
+            <button type="button" class="modal-close" data-action="close-modal" aria-label="Close">×</button>
+          </div>
+          <p class="muted">Remove <strong>${escapeHtml(modal.name)}</strong> from the live marketplace catalog and cost sheet?</p>
+          <div class="row">
+            <button type="button" class="btn btn-outline" data-action="close-modal" style="flex: 1;">Cancel</button>
+            <button type="button" class="btn btn-danger" data-action="confirm-delete-product" data-id="${escapeHtml(modal.id)}" style="flex: 1;">Delete</button>
+          </div>
+        </div>
+      </div>
+    `;
+  }
+  if (modal.type === "reason-prompt") {
+    return `
+      <div class="modal-backdrop" data-action="close-modal-backdrop">
+        <div class="modal-sheet" role="dialog" aria-modal="true" aria-label="${escapeHtml(modal.title)}" style="max-width: 460px;">
+          <div class="modal-header">
+            <h3>${escapeHtml(modal.title)}</h3>
+            <button type="button" class="modal-close" data-action="close-modal" aria-label="Close">×</button>
+          </div>
+          <form id="reason-prompt-form" class="stack">
+            <div class="field">
+              <label for="rp-reason">Reason</label>
+              <textarea id="rp-reason" name="reason" class="textarea" placeholder="${escapeHtml(modal.placeholder || "Enter a clear reason…")}" required></textarea>
+            </div>
+            <div class="row">
+              <button type="button" class="btn btn-outline" data-action="close-modal" style="flex: 1;">Cancel</button>
+              <button type="submit" class="btn btn-danger" style="flex: 1;">Confirm Reject</button>
+            </div>
+          </form>
+        </div>
+      </div>
+    `;
+  }
+  if (modal.type === "accept-sub") {
+    const sub = modal.sub;
+    return `
+      <div class="modal-backdrop" data-action="close-modal-backdrop">
+        <div class="modal-sheet" role="dialog" aria-modal="true" aria-label="Accept Submission" style="max-width: 460px;">
+          <div class="modal-header">
+            <h3>Accept &amp; Price Harvest</h3>
+            <button type="button" class="modal-close" data-action="close-modal" aria-label="Close">×</button>
+          </div>
+          <p class="muted small"><strong>${escapeHtml(sub.productType)}</strong> from ${escapeHtml(sub.farmerName || "farmer")}</p>
+          <form id="accept-sub-form" class="stack" data-id="${escapeHtml(sub.id)}">
+            <div class="form-grid">
+              <div class="field">
+                <label for="as-qty">Accepted Qty (${escapeHtml(sub.unit)})</label>
+                <input id="as-qty" name="qty" type="number" step="0.01" min="0.1" class="input" value="${escapeHtml(sub.submittedQuantity)}" required />
+              </div>
+              <div class="field">
+                <label for="as-price">Agreed Price / ${escapeHtml(sub.unit)} (KSh)</label>
+                <input id="as-price" name="price" type="number" step="0.01" min="1" class="input" value="${escapeHtml(sub.askingPriceKsh)}" required />
+              </div>
+            </div>
+            <div class="row">
+              <button type="button" class="btn btn-outline" data-action="close-modal" style="flex: 1;">Cancel</button>
+              <button type="submit" class="btn btn-primary" style="flex: 1;">Accept Harvest</button>
+            </div>
+          </form>
+        </div>
+      </div>
+    `;
+  }
+  if (modal.type === "payout-sub") {
+    const sub = modal.sub;
+    const remaining = Math.max(0, Number(sub.owedAmountKsh || 0) - Number(sub.paidAmountKsh || 0));
+    return `
+      <div class="modal-backdrop" data-action="close-modal-backdrop">
+        <div class="modal-sheet" role="dialog" aria-modal="true" aria-label="Record Farmer Payout" style="max-width: 460px;">
+          <div class="modal-header">
+            <h3>Record Farmer Payout</h3>
+            <button type="button" class="modal-close" data-action="close-modal" aria-label="Close">×</button>
+          </div>
+          <p class="muted small">Remaining owed to <strong>${escapeHtml(sub.farmerName || "farmer")}</strong>: KSh ${formatKsh(remaining)}</p>
+          <form id="payout-sub-form" class="stack" data-id="${escapeHtml(sub.id)}">
+            <div class="field">
+              <label for="ps-amount">Amount Paid (KSh)</label>
+              <input id="ps-amount" name="amount" type="number" step="0.01" min="1" max="${remaining}" class="input" value="${escapeHtml(remaining)}" required />
+            </div>
+            <div class="field">
+              <label for="ps-ref">Payment Reference (e.g. M-Pesa Code)</label>
+              <input id="ps-ref" name="reference" class="input" placeholder="e.g. SDE49K2P1Q" required />
+            </div>
+            <div class="row">
+              <button type="button" class="btn btn-outline" data-action="close-modal" style="flex: 1;">Cancel</button>
+              <button type="submit" class="btn btn-gold" style="flex: 1;">Save Payout</button>
+            </div>
+          </form>
+        </div>
+      </div>
+    `;
+  }
+  return "";
+}
+
+function renderHeaderAndNav() {
+  const headerActions = document.getElementById("header-actions");
+  const bottomNav = document.getElementById("bottom-nav");
+  const cartCount = state.cart.reduce((sum, l) => sum + Number(l.quantity || 0), 0);
+  const unread = state.buyerNotifications.filter((n) => !n.read).length;
+
+  if (headerActions) {
+    headerActions.innerHTML = `
+      <button type="button" class="btn btn-outline btn-sm" data-action="open-cart" aria-label="Open cart">
+        Cart${cartCount > 0 ? ` (${cartCount})` : ""}
+      </button>
+      ${
+        state.user
+          ? `<button type="button" class="btn btn-primary btn-sm" data-action="nav-portal">
+              ${state.adminAccess ? "Admin" : state.userAccount?.role === "FARMER" ? "Farmer" : "Account"}${unread && !state.adminAccess ? ` (${unread})` : ""}
+            </button>`
+          : `<button type="button" class="btn btn-primary btn-sm" data-action="open-auth" data-mode="signin">Sign In</button>`
+      }
+    `;
+  }
+
+  if (bottomNav) {
+    bottomNav.innerHTML = `
+      <button type="button" class="nav-item ${state.route === "home" ? "is-active" : ""}" data-nav="home">
+        <span style="font-size: 1.15rem;" aria-hidden="true">⌂</span>
+        <span>Market</span>
+      </button>
+      <button type="button" class="nav-item" data-action="open-cart" aria-label="Cart with ${cartCount} items">
+        <span style="font-size: 1.15rem;" aria-hidden="true">🛒</span>
+        <span>Cart</span>
+        ${cartCount > 0 ? `<span class="cart-badge">${cartCount > 99 ? "99+" : cartCount}</span>` : ""}
+      </button>
+      <button type="button" class="nav-item ${state.route === "portal" ? "is-active" : ""}" data-action="${state.user ? "nav-portal" : "open-auth"}" data-mode="signin">
+        <span style="font-size: 1.15rem;" aria-hidden="true">◉</span>
+        <span>${state.user ? (state.adminAccess ? "Admin" : state.userAccount?.role === "FARMER" ? "Farmer" : "Portal") : "Sign In"}</span>
+      </button>
+    `;
+  }
+}
+
+function render() {
+  renderHeaderAndNav();
+
+  const main = document.getElementById("app-main");
+  const modalRoot = document.getElementById("modal-root");
+  if (!main || !modalRoot) return;
+
+  // Preserve search focus & cursor if user is typing in #catalog-search
+  const activeEl = document.activeElement;
+  const searchFocused = activeEl?.id === "catalog-search";
+  const searchPos = searchFocused ? activeEl.selectionStart : null;
+
+  if (state.route === "portal" && state.user) {
+    if (isPasswordUserUnverified(state.user)) {
+      main.innerHTML = renderVerifyEmailView(state.user);
+    } else if (state.adminAccess) {
+      main.innerHTML = renderAdminPortal(state);
+    } else if (!state.userAccount) {
+      main.innerHTML = renderRoleSelectionView(state.user);
+    } else if (state.userAccount.role === "FARMER") {
+      main.innerHTML = renderFarmerPortal(state);
+    } else {
+      main.innerHTML = renderBuyerPortal(state);
+    }
+  } else {
+    state.route = "home";
+    main.innerHTML = renderHomeView(state);
+  }
+
+  if (searchFocused) {
+    const nextSearch = document.getElementById("catalog-search");
+    if (nextSearch) {
+      nextSearch.focus();
+      if (searchPos !== null) {
+        try {
+          nextSearch.setSelectionRange(searchPos, searchPos);
+        } catch {
+          // Ignore on input types without selectionRange
+        }
+      }
+    }
+  }
+
+  if (!state.modal) {
+    modalRoot.innerHTML = "";
+  } else if (state.modal.type === "product") {
+    const p = findProductById(state.modal.id);
+    modalRoot.innerHTML = p ? renderProductModalHtml(p, state) : "";
+  } else if (state.modal.type === "cart") {
+    modalRoot.innerHTML = renderCartModalHtml(state);
+  } else if (state.modal.type === "auth") {
+    modalRoot.innerHTML = renderAuthModalHtml(state);
+  } else if (state.modal.type === "product-editor") {
+    const existing = state.modal.id ? state.adminCatalog.find((p) => p.id === state.modal.id) : null;
+    const costSheet = existing ? state.adminBatches.find((b) => b.id === existing.id) : null;
+    modalRoot.innerHTML = renderProductEditorModalHtml(existing, costSheet);
+  } else {
+    modalRoot.innerHTML = renderCustomActionModal(state.modal);
+  }
+}
+
+function findProductById(id) {
+  return (
+    state.publicCatalog.find((p) => p.id === id) ||
+    state.adminCatalog.find((p) => p.id === id) ||
+    BUNDLED_LIVE_CATALOG.find((p) => p.id === id) ||
+    null
+  );
+}
+
+function addToCart(product, qty = 1) {
+  if (!product) return;
+  const addQty = Math.max(1, Math.round(Number(qty || 1)));
+  const maxStock = Math.max(1, Math.floor(Number(product.availableQuantity || 999)));
+  const idx = state.cart.findIndex((x) => x.listing.id === product.id);
+  if (idx >= 0) {
+    state.cart[idx].quantity = Math.min(maxStock, state.cart[idx].quantity + addQty);
+    state.cart[idx].listing = product;
+  } else {
+    state.cart.push({ listing: product, quantity: Math.min(maxStock, addQty) });
+  }
+  saveCart(state.cart);
+  showSuccess(`Added ${product.name} to cart.`);
+  render();
+}
+
+function readProductEditorFormValues(form) {
+  const fd = new FormData(form);
+  return {
+    existingListingId: form.dataset.existingId || "",
+    name: String(fd.get("name") || ""),
+    category: String(fd.get("category") || "VEGETABLES"),
+    grade: String(fd.get("grade") || "A"),
+    unit: String(fd.get("unit") || "kg"),
+    stockQuantity: Number(fd.get("stockQuantity") || 0),
+    buyingUnitCost: Number(fd.get("buyingUnitCost") || 0),
+    shortDescription: String(fd.get("shortDescription") || ""),
+    transportKsh: Number(fd.get("transportKsh") || 0),
+    labourKsh: Number(fd.get("labourKsh") || 0),
+    packagingKsh: Number(fd.get("packagingKsh") || 0),
+    storageKsh: Number(fd.get("storageKsh") || 0),
+    paymentChargesKsh: Number(fd.get("paymentChargesKsh") || 0),
+    otherKsh: Number(fd.get("otherKsh") || 0),
+    otherDescription: String(fd.get("otherDescription") || ""),
+    spoilagePercent: Number(fd.get("spoilagePercent") || 0),
+    targetMarginPercent: Number(fd.get("targetMarginPercent") || 20),
+    finalSellingPriceKsh: Number(fd.get("finalSellingPriceKsh") || 0),
+    active: form.querySelector("#pe-active")?.checked ?? true,
+  };
+}
+
+async function runWithBusy(task) {
+  if (state.busy) return;
+  state.busy = true;
+  render();
+  try {
+    await task();
+  } catch (err) {
+    showError(err?.code || err?.message || "Something went wrong. Please try again.");
+  } finally {
+    state.busy = false;
+    render();
+  }
+}
+
+// ---------------- EVENT DELEGATION ----------------
+
+document.addEventListener("click", async (e) => {
+  const navBtn = e.target.closest("[data-nav]");
+  if (navBtn) {
+    const dest = navBtn.dataset.nav;
+    state.route = dest === "portal" && state.user ? "portal" : "home";
+    window.scrollTo({ top: 0, behavior: "smooth" });
+    render();
+    return;
+  }
+
+  const el = e.target.closest("[data-action]");
+  if (!el) return;
+  const action = el.dataset.action;
+
+  if (action === "close-modal-backdrop") {
+    if (e.target === el) {
+      state.modal = null;
+      render();
+    }
+    return;
+  }
+  if (action === "close-modal") {
+    state.modal = null;
+    render();
+    return;
+  }
+  if (action === "scroll-catalog") {
+    document.getElementById("catalog-section")?.scrollIntoView({ behavior: "smooth" });
+    return;
+  }
+  if (action === "open-cart") {
+    state.modal = { type: "cart" };
+    render();
+    return;
+  }
+  if (action === "open-auth") {
+    state.authMode = el.dataset.mode === "signup" ? "signup" : "signin";
+    state.modal = { type: "auth" };
+    render();
+    return;
+  }
+  if (action === "set-auth-mode") {
+    state.authMode = el.dataset.mode === "signup" ? "signup" : "signin";
+    render();
+    return;
+  }
+  if (action === "set-auth-role") {
+    state.authRole = el.dataset.role === "FARMER" ? "FARMER" : "BUYER";
+    render();
+    return;
+  }
+  if (action === "nav-portal") {
+    if (!state.user) {
+      state.modal = { type: "auth" };
+    } else {
+      state.route = "portal";
+      state.modal = null;
+      window.scrollTo({ top: 0, behavior: "smooth" });
+    }
+    render();
+    return;
+  }
+  if (action === "set-category") {
+    state.filters.category = el.dataset.category || "ALL";
+    render();
+    return;
+  }
+  if (action === "toggle-only-favs") {
+    if (!state.user) {
+      state.authMode = "signin";
+      state.modal = { type: "auth" };
+      showError("Sign in to view saved favourites.");
+    } else {
+      state.filters.onlyFavorites = !state.filters.onlyFavorites;
+    }
+    render();
+    return;
+  }
+  if (action === "clear-filters") {
+    state.filters = { query: "", category: "ALL", sort: "FEATURED", maxPrice: 0, onlyFavorites: false };
+    render();
+    return;
+  }
+  if (action === "open-product") {
+    state.modal = { type: "product", id: el.dataset.id };
+    render();
+    return;
+  }
+  if (action === "quick-add") {
+    addToCart(findProductById(el.dataset.id), 1);
+    return;
+  }
+  if (action === "toggle-fav") {
+    e.stopPropagation();
+    if (!state.user) {
+      state.authMode = "signin";
+      state.modal = { type: "auth" };
+      showError("Sign in to save favourites.");
+      render();
+      return;
+    }
+    const listingId = el.dataset.id;
+    try {
+      state.favorites = await toggleFavoriteItem(state.user.uid, listingId, state.favorites);
+      showSuccess(state.favorites.has(listingId) ? "Saved to favourites." : "Removed from favourites.");
+      render();
+    } catch (err) {
+      showError(err?.message || "Could not update favourites.");
+    }
+    return;
+  }
+  if (action === "cart-inc") {
+    const line = state.cart.find((x) => x.listing.id === el.dataset.id);
+    if (line) {
+      line.quantity += 1;
+      saveCart(state.cart);
+      render();
+    }
+    return;
+  }
+  if (action === "cart-dec") {
+    const idx = state.cart.findIndex((x) => x.listing.id === el.dataset.id);
+    if (idx >= 0) {
+      if (state.cart[idx].quantity > 1) state.cart[idx].quantity -= 1;
+      else state.cart.splice(idx, 1);
+      saveCart(state.cart);
+      render();
+    }
+    return;
+  }
+  if (action === "cart-remove") {
+    state.cart = state.cart.filter((x) => x.listing.id !== el.dataset.id);
+    saveCart(state.cart);
+    render();
+    return;
+  }
+  if (action === "forgot-password") {
+    const email = document.getElementById("auth-email")?.value || "";
+    await runWithBusy(async () => {
+      await requestPasswordReset(email);
+      showSuccess("Password reset link sent to your email.");
+    });
+    return;
+  }
+  if (action === "google-signin") {
+    await runWithBusy(async () => {
+      const user = await signInWithGoogleSafariSafe();
+      if (user) {
+        state.modal = null;
+        state.route = "portal";
+        showSuccess("Signed in with Google.");
+      }
+    });
+    return;
+  }
+  if (action === "check-email-verified") {
+    if (!state.user) return;
+    await runWithBusy(async () => {
+      await state.user.reload();
+      state.user = auth.currentUser;
+      refreshAdminSubscriptions();
+      if (state.user?.emailVerified) {
+        showSuccess("Email verified. Welcome to AgriConnect!");
+      } else {
+        showError("Email not verified yet. Open the link in your inbox first.");
+      }
+    });
+    return;
+  }
+  if (action === "sign-out") {
+    await runWithBusy(async () => {
+      await signOutCurrentUser();
+      state.route = "home";
+      state.modal = null;
+      showSuccess("Signed out.");
+    });
+    return;
+  }
+  if (action === "set-buyer-tab") {
+    state.buyerTab = el.dataset.tab || "orders";
+    render();
+    return;
+  }
+  if (action === "mark-alerts-read") {
+    await runWithBusy(async () => {
+      await markBuyerNotificationsRead(state.buyerNotifications);
+      showSuccess("All alerts marked as read.");
+    });
+    return;
+  }
+  if (action === "set-farmer-tab") {
+    state.farmerTab = el.dataset.tab || "profile";
+    render();
+    return;
+  }
+  if (action === "set-admin-tab") {
+    state.adminTab = el.dataset.tab || "overview";
+    window.scrollTo({ top: 0, behavior: "smooth" });
+    render();
+    return;
+  }
+  if (action === "set-analytics-range") {
+    state.analyticsRange = el.dataset.range || "ALL";
+    render();
+    return;
+  }
+  if (action === "export-orders-csv") {
+    const day = formatEatDateKey();
+    downloadCsv(
+      `agriconnect-orders-${day}.csv`,
+      ["Order ID", "Buyer", "County", "Status", "Payment Status", "Total (KSh)", "Paid (KSh)", "Phone", "Method"],
+      (state.adminOrders || []).map((o) => [
+        o.orderId,
+        o.buyerName,
+        o.deliveryCounty,
+        o.status,
+        o.paymentStatus,
+        o.totalKsh,
+        o.paidAmountKsh || 0,
+        o.deliveryPhoneE164,
+        o.deliveryMethod,
+      ])
+    );
+    showSuccess("Orders CSV downloaded.");
+    return;
+  }
+  if (action === "export-catalog-csv") {
+    const day = formatEatDateKey();
+    const batchMap = new Map((state.adminBatches || []).map((b) => [b.id, b]));
+    downloadCsv(
+      `agriconnect-catalog-costs-${day}.csv`,
+      ["Product", "Category", "Grade", "Unit", "Status", "Stock", "Selling Price (KSh)", "Landed Cost (KSh)", "Best Price (KSh)", "Est. Profit (KSh)"],
+      (state.adminCatalog || []).map((p) => {
+        const b = batchMap.get(p.id);
+        return [
+          p.name,
+          p.category,
+          p.grade,
+          p.unit,
+          p.active ? "LIVE" : "PAUSED",
+          p.availableQuantity ?? 0,
+          p.approvedPriceKsh,
+          b?.landedCostPerUnitKsh ?? "",
+          b?.suggestedPriceKsh ?? "",
+          b?.estimatedProfitKsh ?? "",
+        ];
+      })
+    );
+    showSuccess("Stock & Costs CSV downloaded.");
+    return;
+  }
+  if (action === "toggle-staff-active") {
+    const staff = (state.adminStaff || []).find((s) => s.id === el.dataset.id);
+    if (!staff) return;
+    await runWithBusy(async () => {
+      const next = staff.active === false;
+      await toggleStaffActive(state.user.uid, staff, next);
+      showSuccess(next ? "Staff access re-activated." : "Staff access paused.");
+    });
+    return;
+  }
+  if (action === "set-farmer-filter") {
+    state.adminFarmerFilter = el.dataset.filter || "ALL";
+    render();
+    return;
+  }
+  if (action === "sync-starter-data") {
+    await runWithBusy(async () => {
+      const res = await syncStarterCatalogAndDirectory(state.user);
+      showSuccess(
+        `Synced: ${res.productsAdded} products, ${res.farmersAdded} farmers, ${res.buyersAdded} buyers added.`
+      );
+    });
+    return;
+  }
+  if (action === "open-product-editor") {
+    state.modal = { type: "product-editor", id: el.dataset.id || "" };
+    render();
+    return;
+  }
+  if (action === "apply-best-price") {
+    const priceInput = document.getElementById("pe-price");
+    if (priceInput) {
+      priceInput.value = el.dataset.price || "";
+      priceInput.dispatchEvent(new Event("input", { bubbles: true }));
+    }
+    return;
+  }
+  if (action === "delete-product") {
+    state.modal = { type: "confirm-delete", id: el.dataset.id, name: el.dataset.name || "this product" };
+    render();
+    return;
+  }
+  if (action === "confirm-delete-product") {
+    const id = el.dataset.id;
+    await runWithBusy(async () => {
+      await deleteManagedProduct(id);
+      state.modal = null;
+      showSuccess("Product deleted from live catalog.");
+    });
+    return;
+  }
+  if (action === "approve-farmer") {
+    const id = el.dataset.id;
+    await runWithBusy(async () => {
+      await reviewFarmer(state.user.uid, id, "APPROVED");
+      showSuccess("Farmer verified and approved.");
+    });
+    return;
+  }
+  if (action === "reject-farmer") {
+    state.modal = {
+      type: "reason-prompt",
+      title: "Reject Farmer Application",
+      kind: "farmer",
+      targetId: el.dataset.id,
+      placeholder: "Tell the farmer what needs correction…",
+    };
+    render();
+    return;
+  }
+  if (action === "accept-sub") {
+    const sub = state.adminSubmissions.find((s) => s.id === el.dataset.id);
+    if (sub) {
+      state.modal = { type: "accept-sub", sub };
+      render();
+    }
+    return;
+  }
+  if (action === "reject-sub") {
+    state.modal = {
+      type: "reason-prompt",
+      title: "Reject Harvest Submission",
+      kind: "submission",
+      targetId: el.dataset.id,
+      placeholder: "Explain quality or grading issue…",
+    };
+    render();
+    return;
+  }
+  if (action === "payout-sub") {
+    const sub = state.adminSubmissions.find((s) => s.id === el.dataset.id);
+    if (sub) {
+      state.modal = { type: "payout-sub", sub };
+      render();
+    }
+    return;
+  }
+});
+
+document.addEventListener("input", (e) => {
+  if (e.target.id === "catalog-search") {
+    state.filters.query = e.target.value;
+    render();
+    return;
+  }
+
+  // Live pricing preview inside #product-editor-form without stealing focus
+  if (e.target.closest("#product-editor-form")) {
+    const form = e.target.closest("#product-editor-form");
+    const values = readProductEditorFormValues(form);
+    const preview = document.getElementById("pricing-preview-box");
+    if (preview) {
+      const b = calculateProductPricing({
+        stockQty: values.stockQuantity,
+        buyingUnitCost: values.buyingUnitCost,
+        transport: values.transportKsh,
+        labour: values.labourKsh,
+        packaging: values.packagingKsh,
+        storage: values.storageKsh,
+        paymentCharges: values.paymentChargesKsh,
+        other: values.otherKsh,
+        spoilagePercent: values.spoilagePercent,
+        targetMarginPercent: values.targetMarginPercent,
+        overrideSellingPrice: values.finalSellingPriceKsh,
+      });
+      preview.classList.toggle("is-below-cost", Boolean(b?.isBelowCost));
+      preview.innerHTML = buildPricingPreviewInnerHtml(values);
+    }
+  }
+});
+
+document.addEventListener("change", async (e) => {
+  if (e.target.id === "catalog-sort") {
+    state.filters.sort = e.target.value;
+    render();
+    return;
+  }
+  if (e.target.id === "catalog-max-price") {
+    state.filters.maxPrice = Number(e.target.value || 0);
+    render();
+    return;
+  }
+  if (e.target.dataset.action === "toggle-buyer-pad") {
+    const buyerUid = e.target.dataset.id;
+    const checked = e.target.checked;
+    try {
+      await toggleBuyerPayAfterDelivery(buyerUid, checked);
+      showSuccess(checked ? "Pay After Delivery enabled." : "Pay After Delivery disabled.");
+    } catch (err) {
+      e.target.checked = !checked;
+      showError(err?.message || "Could not update buyer permission.");
+    }
+  }
+});
+
+document.addEventListener("submit", async (e) => {
+  const form = e.target;
+  if (!(form instanceof HTMLFormElement)) return;
+  e.preventDefault();
+
+  if (form.id === "product-add-form") {
+    const product = findProductById(form.dataset.productId);
+    const qty = Number(new FormData(form).get("quantity") || 1);
+    addToCart(product, qty);
+    state.modal = null;
+    render();
+    return;
+  }
+
+  if (form.id === "auth-form") {
+    const fd = new FormData(form);
+    const mode = form.dataset.mode;
+    const email = String(fd.get("email") || "");
+    const password = String(fd.get("password") || "");
+    await runWithBusy(async () => {
+      if (mode === "signup") {
+        const confirm = String(fd.get("confirmPassword") || "");
+        if (password !== confirm) throw new Error("Passwords do not match.");
+        const fullName = String(fd.get("fullName") || "");
+        await signUpEmail({ fullName, email, password, role: state.authRole });
+        state.modal = null;
+        state.route = "portal";
+        showSuccess("Account created! Verification link sent to your email.");
+      } else {
+        await signInEmail({ email, password });
+        state.modal = null;
+        state.route = "portal";
+        showSuccess("Signed in successfully.");
+      }
+    });
+    return;
+  }
+
+  if (form.id === "role-select-form") {
+    const role = e.submitter?.value === "FARMER" ? "FARMER" : "BUYER";
+    const name = String(new FormData(form).get("displayName") || "");
+    await runWithBusy(async () => {
+      await registerUserRole(state.user, role, name);
+      showSuccess(`Account set up as ${role === "FARMER" ? "Farmer" : "Buyer"}.`);
+    });
+    return;
+  }
+
+  if (form.id === "checkout-form") {
+    const fd = new FormData(form);
+    await runWithBusy(async () => {
+      const orderId = await placeOrderAtomic({
+        user: state.user,
+        buyerName: state.buyerProfile?.fullName || state.user?.displayName,
+        cartItems: state.cart,
+        deliveryAddress: fd.get("deliveryAddress"),
+        deliveryCounty: fd.get("deliveryCounty"),
+        deliveryPhone: fd.get("deliveryPhone"),
+        deliveryMethod: fd.get("deliveryMethod"),
+        deliveryNotes: fd.get("deliveryNotes"),
+        paymentPlan: fd.get("paymentPlan"),
+        paymentChannel: fd.get("paymentChannel"),
+      });
+      state.cart = [];
+      saveCart(state.cart);
+      state.modal = null;
+      state.buyerTab = "orders";
+      state.route = "portal";
+      showSuccess(`Order ${orderId} placed! Track it in your Orders tab.`);
+    });
+    return;
+  }
+
+  if (form.id === "buyer-profile-form") {
+    const fd = new FormData(form);
+    await runWithBusy(async () => {
+      await saveBuyerProfile(state.user, state.buyerProfile, {
+        fullName: fd.get("fullName"),
+        buyerType: fd.get("buyerType"),
+        organizationName: fd.get("organizationName"),
+        phone: fd.get("phone"),
+        county: fd.get("county"),
+      });
+      showSuccess("Buyer profile saved.");
+    });
+    return;
+  }
+
+  if (form.id === "buyer-complaint-form") {
+    const fd = new FormData(form);
+    await runWithBusy(async () => {
+      await fileBuyerComplaint(
+        state.user,
+        state.buyerProfile?.fullName || state.user?.displayName,
+        fd.get("orderId"),
+        fd.get("category"),
+        fd.get("description")
+      );
+      showSuccess("Order issue submitted to our support team.");
+    });
+    return;
+  }
+
+  if (form.id === "farmer-profile-form") {
+    const fd = new FormData(form);
+    await runWithBusy(async () => {
+      await saveFarmerProfile(state.user, state.farmerProfile, {
+        fullName: fd.get("fullName"),
+        phone: fd.get("phone"),
+        farmName: fd.get("farmName"),
+        county: fd.get("county"),
+        farmSizeAcres: fd.get("farmSizeAcres"),
+        primaryProduce: fd.get("primaryProduce"),
+      });
+      showSuccess("Farmer profile submitted for verification.");
+    });
+    return;
+  }
+
+  if (form.id === "farmer-produce-form") {
+    const fd = new FormData(form);
+    await runWithBusy(async () => {
+      await submitFarmerProduce(state.user, state.farmerProfile?.fullName, {
+        productType: fd.get("productType"),
+        category: fd.get("category"),
+        grade: fd.get("grade"),
+        unit: fd.get("unit"),
+        quantity: fd.get("quantity"),
+        askingPriceKsh: fd.get("askingPriceKsh"),
+        county: fd.get("county"),
+        harvestDateIso: fd.get("harvestDateIso"),
+      });
+      showSuccess("Harvest uploaded for team verification.");
+    });
+    return;
+  }
+
+  if (form.id === "product-editor-form") {
+    const values = readProductEditorFormValues(form);
+    await runWithBusy(async () => {
+      await upsertManagedProduct(state.user.uid, values);
+      state.modal = null;
+      showSuccess(values.existingListingId ? "Product updated live." : "Product published live.");
+    });
+    return;
+  }
+
+  if (form.id === "reason-prompt-form" && state.modal?.type === "reason-prompt") {
+    const reason = String(new FormData(form).get("reason") || "");
+    const { kind, targetId } = state.modal;
+    await runWithBusy(async () => {
+      if (kind === "farmer") {
+        await reviewFarmer(state.user.uid, targetId, "REJECTED", reason);
+        showSuccess("Farmer application rejected.");
+      } else {
+        await rejectSubmission(state.user.uid, targetId, reason);
+        showSuccess("Harvest submission rejected.");
+      }
+      state.modal = null;
+    });
+    return;
+  }
+
+  if (form.id === "accept-sub-form") {
+    const fd = new FormData(form);
+    await runWithBusy(async () => {
+      await acceptSubmission(state.user.uid, form.dataset.id, fd.get("qty"), fd.get("price"));
+      state.modal = null;
+      showSuccess("Harvest accepted and payout amount calculated.");
+    });
+    return;
+  }
+
+  if (form.id === "payout-sub-form") {
+    const fd = new FormData(form);
+    const sub = state.adminSubmissions.find((s) => s.id === form.dataset.id);
+    if (!sub) return;
+    await runWithBusy(async () => {
+      await recordFarmerPayout(sub, fd.get("amount"), fd.get("reference"));
+      state.modal = null;
+      showSuccess("Farmer payout recorded.");
+    });
+    return;
+  }
+
+  if (form.dataset.action === "update-order-form") {
+    const order = state.adminOrders.find((o) => o.id === form.dataset.id);
+    if (!order) return;
+    const fd = new FormData(form);
+    await runWithBusy(async () => {
+      await updateOrderStatus(order, fd.get("status"), fd.get("note"));
+      showSuccess(`Order ${order.orderId} updated & buyer notified.`);
+    });
+    return;
+  }
+
+  if (form.dataset.action === "resolve-dispute-form") {
+    const fd = new FormData(form);
+    await runWithBusy(async () => {
+      await resolveDispute(state.user.uid, form.dataset.id, fd.get("status"), fd.get("note"));
+      showSuccess("Dispute updated.");
+    });
+    return;
+  }
+
+  if (form.id === "staff-assign-form") {
+    const fd = new FormData(form);
+    const uid = String(fd.get("uid") || "");
+    const acct = (state.adminUserAccounts || []).find((u) => (u.userId || u.id) === uid);
+    if (!acct) {
+      showError("Select a valid signed-in user account.");
+      return;
+    }
+    const duties = fd.getAll("duties").map(String);
+    await runWithBusy(async () => {
+      await upsertStaffMember(
+        state.user.uid,
+        uid,
+        acct.email,
+        acct.displayName || acct.email,
+        fd.get("jobTitle"),
+        duties,
+        true
+      );
+      showSuccess("Staff permissions saved.");
+    });
+    return;
+  }
+
+  if (form.dataset.action === "update-ticket-form") {
+    const fd = new FormData(form);
+    await runWithBusy(async () => {
+      await updateSupportTicket(form.dataset.id, fd.get("status"), fd.get("note"));
+      showSuccess("Support ticket updated.");
+    });
+  }
+});
+
+// Automatically refresh email verification status when returning to Safari
+document.addEventListener("visibilitychange", async () => {
+  if (document.visibilityState === "visible" && state.user && isPasswordUserUnverified(state.user)) {
+    try {
+      await state.user.reload();
+      state.user = auth.currentUser;
+      refreshAdminSubscriptions();
+      render();
+    } catch {
+      // Ignore transient reload error
+    }
+  }
+});
+
+// ---------------- BOOTSTRAP ----------------
+
+subscribePublicCatalog((items, err) => {
+  if (err) {
+    state.catalogLoadedFromServer = true;
+    render();
+    return;
+  }
+  state.catalogLoadedFromServer = true;
+  if (items.length > 0) {
+    state.serverHasAnyCatalog = true;
+    state.publicCatalog = items;
+  } else if (state.serverHasAnyCatalog) {
+    state.publicCatalog = [];
+  } else {
+    state.publicCatalog = [...BUNDLED_LIVE_CATALOG];
+  }
+  render();
+});
+
+subscribePaymentConfig((cfg) => {
+  state.paymentConfig = cfg;
+  if (state.modal?.type === "cart") render();
+});
+
+getRedirectResult(auth)
+  .then((res) => {
+    if (res?.user) {
+      state.route = "portal";
+      showSuccess("Signed in with Google.");
+    }
+  })
+  .catch((err) => {
+    if (err?.code) showError(err.code);
+  });
+
+onAuthStateChanged(auth, (user) => {
+  state.user = user;
+  state.authReady = true;
+  attachUserSubscriptions(user);
+  render();
+});
+
+render();
