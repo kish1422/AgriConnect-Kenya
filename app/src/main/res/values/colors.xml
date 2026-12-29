@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="forest_deep">#FF14452F</color>
+    <color name="forest_icon_bg">#FF13402B</color>
+    <color name="fresh_green">#FF2E7D4F</color>
+    <color name="earth_cream">#FFF7F5EF</color>
+    <color name="harvest_gold">#FFC89B3C</color>
+    <color name="charcoal">#FF1E2421</color>
+</resources>

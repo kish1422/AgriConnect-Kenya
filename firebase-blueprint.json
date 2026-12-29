@@ -1,0 +1,285 @@
+{
+  "entities": {
+    "AdminAccount": {
+      "title": "AdminAccount",
+      "description": "Server-side-only registry of AgriConnect Kenya admin UIDs. Clients can never write to this collection.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "label": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "createdAt"]
+    },
+    "UserAccount": {
+      "title": "UserAccount",
+      "description": "Minimal role assignment record for non-admin users (FARMER or BUYER only).",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "role": { "type": "string", "enum": ["FARMER", "BUYER"] },
+        "email": { "type": "string" },
+        "displayName": { "type": "string" },
+        "emailVerified": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "role", "email", "displayName", "emailVerified", "createdAt", "updatedAt"]
+    },
+    "FarmerProfile": {
+      "title": "FarmerProfile",
+      "description": "Private farmer registration, verification status, ID and farm details, and admin approval state.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "fullName": { "type": "string" },
+        "email": { "type": "string" },
+        "phoneE164": { "type": "string" },
+        "county": { "type": "string" },
+        "farmName": { "type": "string" },
+        "farmSizeAcres": { "type": "number" },
+        "primaryProduce": { "type": "string" },
+        "idDocumentRef": { "type": "string" },
+        "farmPhotoRef": { "type": "string" },
+        "idDocumentStatus": { "type": "string", "enum": ["NOT_UPLOADED", "PENDING_STORAGE_SETUP", "UPLOADED"] },
+        "farmPhotoStatus": { "type": "string", "enum": ["NOT_UPLOADED", "PENDING_STORAGE_SETUP", "UPLOADED"] },
+        "emailVerified": { "type": "boolean" },
+        "phoneVerified": { "type": "boolean" },
+        "verificationStatus": { "type": "string", "enum": ["PENDING", "APPROVED", "REJECTED"] },
+        "rejectionReason": { "type": "string" },
+        "reviewedByAdminUid": { "type": "string" },
+        "reviewedAt": { "type": "string", "format": "date-time" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "userId", "fullName", "email", "phoneE164", "county", "farmName",
+        "farmSizeAcres", "primaryProduce", "idDocumentStatus", "farmPhotoStatus",
+        "emailVerified", "phoneVerified", "verificationStatus", "createdAt", "updatedAt"
+      ]
+    },
+    "BuyerProfile": {
+      "title": "BuyerProfile",
+      "description": "Private buyer registration record kept strictly separate from farmers.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "fullName": { "type": "string" },
+        "organizationName": { "type": "string" },
+        "buyerType": { "type": "string", "enum": ["INDIVIDUAL", "COMPANY", "INSTITUTION", "RESTAURANT", "RETAILER", "WHOLESALER", "OTHER"] },
+        "email": { "type": "string" },
+        "phoneE164": { "type": "string" },
+        "county": { "type": "string" },
+        "emailVerified": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "fullName", "buyerType", "email", "phoneE164", "county", "emailVerified", "createdAt", "updatedAt"]
+    },
+    "FarmerSubmission": {
+      "title": "FarmerSubmission",
+      "description": "Private produce submission authored by an APPROVED farmer. Tracks acceptance, owed amount, and paid amount. Never visible to buyers or other farmers.",
+      "type": "object",
+      "properties": {
+        "farmerUid": { "type": "string" },
+        "farmerName": { "type": "string" },
+        "productType": { "type": "string" },
+        "category": { "type": "string" },
+        "grade": { "type": "string", "enum": ["A", "B", "C", "STANDARD"] },
+        "unit": { "type": "string" },
+        "submittedQuantity": { "type": "number" },
+        "askingPriceKsh": { "type": "number" },
+        "county": { "type": "string" },
+        "harvestDateIso": { "type": "string" },
+        "photoRefs": { "type": "array" },
+        "photoStatus": { "type": "string", "enum": ["NOT_UPLOADED", "PENDING_STORAGE_SETUP", "UPLOADED"] },
+        "status": { "type": "string", "enum": ["SUBMITTED", "ACCEPTED", "REJECTED"] },
+        "acceptedQuantity": { "type": "number" },
+        "acceptedUnitPriceKsh": { "type": "number" },
+        "owedAmountKsh": { "type": "number" },
+        "paidAmountKsh": { "type": "number" },
+        "paymentStatus": { "type": "string", "enum": ["UNPAID", "PARTIAL", "PAID"] },
+        "lastPaymentRef": { "type": "string" },
+        "rejectionReason": { "type": "string" },
+        "batchId": { "type": "string" },
+        "reviewedByAdminUid": { "type": "string" },
+        "reviewedAt": { "type": "string", "format": "date-time" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "farmerUid", "farmerName", "productType", "category", "grade", "unit",
+        "submittedQuantity", "askingPriceKsh", "county", "harvestDateIso",
+        "photoRefs", "photoStatus", "status", "owedAmountKsh", "paidAmountKsh",
+        "paymentStatus", "createdAt", "updatedAt"
+      ]
+    },
+    "AdminBatch": {
+      "title": "AdminBatch",
+      "description": "Strictly ADMIN-ONLY aggregated stock batch with private per-farmer contributions, expenses, spoilage %, target margin %, and approved selling price.",
+      "type": "object",
+      "properties": {
+        "batchKey": { "type": "string" },
+        "productType": { "type": "string" },
+        "category": { "type": "string" },
+        "grade": { "type": "string", "enum": ["A", "B", "C", "STANDARD"] },
+        "unit": { "type": "string" },
+        "contributions": { "type": "array" },
+        "transportKsh": { "type": "number" },
+        "labourKsh": { "type": "number" },
+        "packagingKsh": { "type": "number" },
+        "storageKsh": { "type": "number" },
+        "paymentChargesKsh": { "type": "number" },
+        "otherKsh": { "type": "number" },
+        "otherDescription": { "type": "string" },
+        "spoilagePercent": { "type": "number" },
+        "targetMarginPercent": { "type": "number" },
+        "totalQuantity": { "type": "number" },
+        "sellableQuantity": { "type": "number" },
+        "totalCostKsh": { "type": "number" },
+        "landedCostPerUnitKsh": { "type": "number" },
+        "suggestedPriceKsh": { "type": "number" },
+        "approvedPriceKsh": { "type": "number" },
+        "estimatedRevenueKsh": { "type": "number" },
+        "estimatedProfitKsh": { "type": "number" },
+        "published": { "type": "boolean" },
+        "updatedByAdminUid": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "batchKey", "productType", "category", "grade", "unit", "contributions",
+        "transportKsh", "labourKsh", "packagingKsh", "storageKsh", "paymentChargesKsh",
+        "otherKsh", "spoilagePercent", "targetMarginPercent", "totalQuantity",
+        "sellableQuantity", "totalCostKsh", "landedCostPerUnitKsh", "suggestedPriceKsh",
+        "approvedPriceKsh", "estimatedRevenueKsh", "estimatedProfitKsh", "published",
+        "updatedByAdminUid", "createdAt", "updatedAt"
+      ]
+    },
+    "PublicCatalogItem": {
+      "title": "PublicCatalogItem",
+      "description": "Public read-only combined listing published ONLY by admins. Strictly ZERO farmer names, phones, counties, UIDs, or farm-gate prices.",
+      "type": "object",
+      "properties": {
+        "name": { "type": "string" },
+        "category": { "type": "string" },
+        "grade": { "type": "string", "enum": ["A", "B", "C", "STANDARD"] },
+        "unit": { "type": "string" },
+        "approvedPriceKsh": { "type": "integer" },
+        "availableQuantity": { "type": "number" },
+        "shortDescription": { "type": "string" },
+        "active": { "type": "boolean" },
+        "publishedAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "name", "category", "grade", "unit", "approvedPriceKsh",
+        "availableQuantity", "shortDescription", "active", "publishedAt", "updatedAt"
+      ]
+    },
+    "AdminSettings": {
+      "title": "AdminSettings",
+      "description": "Admin-only pricing settings such as default target margin percentage.",
+      "type": "object",
+      "properties": {
+        "defaultTargetMarginPercent": { "type": "number" },
+        "updatedByAdminUid": { "type": "string" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["defaultTargetMarginPercent", "updatedByAdminUid", "updatedAt"]
+    },
+    "BuyerOrder": {
+      "title": "BuyerOrder",
+      "description": "Private buyer order with zero farmer information. Readable ONLY by owning buyer and admin. Farmers are unconditionally denied.",
+      "type": "object",
+      "properties": {
+        "orderId": { "type": "string" },
+        "buyerUid": { "type": "string" },
+        "buyerName": { "type": "string" },
+        "items": { "type": "array" },
+        "totalKsh": { "type": "integer" },
+        "deliveryAddress": { "type": "string" },
+        "deliveryCounty": { "type": "string" },
+        "deliveryPhoneE164": { "type": "string" },
+        "deliveryMethod": { "type": "string", "enum": ["DELIVERY", "PICKUP", "COURIER"] },
+        "deliveryNotes": { "type": "string" },
+        "status": {
+          "type": "string",
+          "enum": [
+            "ORDER_PLACED", "ORDER_RECEIVED", "CONFIRMED", "PREPARING",
+            "READY_FOR_DISPATCH", "OUT_FOR_DELIVERY", "DELIVERED", "CANCELLED"
+          ]
+        },
+        "paymentStatus": { "type": "string", "enum": ["UNPAID", "PAID", "REFUNDED"] },
+        "paymentReference": { "type": "string" },
+        "statusHistory": { "type": "array" },
+        "stockRestored": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "orderId", "buyerUid", "buyerName", "items", "totalKsh", "deliveryAddress",
+        "deliveryCounty", "deliveryPhoneE164", "deliveryMethod", "status",
+        "paymentStatus", "statusHistory", "createdAt", "updatedAt"
+      ]
+    },
+    "BuyerNotification": {
+      "title": "BuyerNotification",
+      "description": "Private in-app order/dispute status notification delivered in real time to a single buyer.",
+      "type": "object",
+      "properties": {
+        "buyerUid": { "type": "string" },
+        "orderId": { "type": "string" },
+        "title": { "type": "string" },
+        "message": { "type": "string" },
+        "type": { "type": "string", "enum": ["ORDER_STATUS", "PAYMENT", "DISPUTE"] },
+        "read": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["buyerUid", "orderId", "title", "message", "type", "read", "createdAt"]
+    },
+    "BuyerComplaint": {
+      "title": "BuyerComplaint",
+      "description": "Private buyer complaint or dispute linked to an order. Handled by admin only; hidden from farmers.",
+      "type": "object",
+      "properties": {
+        "buyerUid": { "type": "string" },
+        "buyerName": { "type": "string" },
+        "orderId": { "type": "string" },
+        "category": { "type": "string", "enum": ["QUALITY", "QUANTITY", "LATE_DELIVERY", "PAYMENT", "DAMAGED", "OTHER"] },
+        "description": { "type": "string" },
+        "status": { "type": "string", "enum": ["OPEN", "IN_REVIEW", "RESOLVED", "CLOSED"] },
+        "adminResolutionNote": { "type": "string" },
+        "resolvedByAdminUid": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["buyerUid", "buyerName", "orderId", "category", "description", "status", "createdAt", "updatedAt"]
+    },
+    "BuyerFavorites": {
+      "title": "BuyerFavorites",
+      "description": "Buyer's saved favourite public listing IDs.",
+      "type": "object",
+      "properties": {
+        "buyerUid": { "type": "string" },
+        "listingIds": { "type": "array" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["buyerUid", "listingIds", "updatedAt"]
+    }
+  },
+  "firestore": {
+    "/admins/{adminUid}": { "schema": { "$ref": "#/entities/AdminAccount" }, "description": "Server-side-only admins." },
+    "/user_accounts/{userId}": { "schema": { "$ref": "#/entities/UserAccount" }, "description": "Role metadata (FARMER or BUYER only)." },
+    "/farmer_profiles/{farmerUid}": { "schema": { "$ref": "#/entities/FarmerProfile" }, "description": "Private farmer profiles." },
+    "/buyer_profiles/{buyerUid}": { "schema": { "$ref": "#/entities/BuyerProfile" }, "description": "Private buyer profiles." },
+    "/farmer_submissions/{submissionId}": { "schema": { "$ref": "#/entities/FarmerSubmission" }, "description": "Private farmer produce submissions and payout tracking." },
+    "/admin_batches/{batchId}": { "schema": { "$ref": "#/entities/AdminBatch" }, "description": "Admin-only aggregated stock batches and pricing calculations." },
+    "/public_catalog/{listingId}": { "schema": { "$ref": "#/entities/PublicCatalogItem" }, "description": "Public combined AgriConnect listings with zero farmer data." },
+    "/admin_settings/{settingId}": { "schema": { "$ref": "#/entities/AdminSettings" }, "description": "Admin-only platform pricing configuration." },
+    "/buyer_orders/{orderId}": { "schema": { "$ref": "#/entities/BuyerOrder" }, "description": "Private buyer orders; strictly hidden from all farmers." },
+    "/buyer_notifications/{notificationId}": { "schema": { "$ref": "#/entities/BuyerNotification" }, "description": "In-app notifications for buyer order and dispute updates." },
+    "/buyer_complaints/{complaintId}": { "schema": { "$ref": "#/entities/BuyerComplaint" }, "description": "Buyer complaints and disputes managed by admin." },
+    "/buyer_favorites/{buyerUid}": { "schema": { "$ref": "#/entities/BuyerFavorites" }, "description": "Buyer saved favourite listing IDs." }
+  }
+}

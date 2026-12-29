@@ -1,0 +1,6 @@
+{
+  "name": "AgriConnect Kenya",
+  "description": "Connecting Farmers. Empowering Markets. Trusted Kenyan agricultural marketplace with privacy-first middleman sourcing, fair pricing, and verified produce.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

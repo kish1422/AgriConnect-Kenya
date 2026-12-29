@@ -1,0 +1,346 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- App identity (kept short for launcher label) -->
+    <string name="app_name">AgriConnect</string>
+    <string name="brand_full_name">AgriConnect Kenya</string>
+    <string name="brand_tagline">Connecting Farmers. Empowering Markets.</string>
+
+    <!-- Header & navigation -->
+    <string name="cd_brand_logo">AgriConnect Kenya emblem</string>
+    <string name="action_explore_marketplace">Explore Marketplace</string>
+    <string name="action_become_farmer">Become a Farmer</string>
+    <string name="badge_demo">DEMO</string>
+    <string name="badge_demo_full">DEMO DATA</string>
+
+    <!-- Demo transparency notice -->
+    <string name="demo_banner_title">Verified Produce Marketplace</string>
+    <string name="demo_banner_body">Farmers upload produce, our team verifies quality and pricing, and approved products go directly to the product list.</string>
+
+    <!-- Hero -->
+    <string name="hero_eyebrow">Verified Kenyan Produce</string>
+    <string name="hero_title">Connecting Farmers to Better Markets.</string>
+    <string name="hero_subtitle">One trusted marketplace. Farmers upload their produce, our team verifies quality and pricing, and approved products go live on the product list.</string>
+    <string name="cd_hero_harvest">Freshly harvested Kenyan farm produce in wooden crates</string>
+    <string name="trust_strip_privacy">Verified supply</string>
+    <string name="trust_strip_graded">Graded quality</string>
+    <string name="trust_strip_ksh">Prices in KSh</string>
+
+    <!-- Categories -->
+    <string name="section_categories_title">Browse Categories</string>
+    <string name="section_categories_subtitle">Filter our combined marketplace stock by produce type</string>
+    <string name="category_all">All</string>
+    <string name="category_vegetables">Vegetables</string>
+    <string name="category_fruits">Fruits</string>
+    <string name="category_cereals_grains">Cereals &amp; Grains</string>
+    <string name="category_tubers">Tubers</string>
+    <string name="category_poultry">Poultry</string>
+    <string name="category_dairy">Dairy</string>
+    <string name="category_livestock">Livestock</string>
+    <string name="category_seeds_seedlings">Seeds &amp; Seedlings</string>
+    <string name="category_inputs">Inputs</string>
+
+    <!-- Marketplace / Demo Products -->
+    <string name="section_marketplace_title">Marketplace Listings</string>
+    <string name="section_marketplace_subtitle">Sold directly by AgriConnect Kenya — combined and quality-graded stock</string>
+    <string name="marketplace_count_format">%1$d listings</string>
+    <string name="marketplace_empty_title">No products listed in this category yet</string>
+    <string name="marketplace_empty_body">Try another category or check back soon as new verified stock is added.</string>
+    <string name="marketplace_empty_title_live">No products listed in this category yet</string>
+    <string name="marketplace_empty_body_live">Try another category or check back soon as AgriConnect publishes new verified stock.</string>
+    <string name="product_price_format">KSh %1$s</string>
+    <string name="product_per_unit_format">per %1$s</string>
+    <string name="product_available_format">%1$s %2$s available</string>
+    <string name="product_available_to_order">Available to Order</string>
+    <string name="product_bulk_friendly_note">All order quantities accepted — including bulk orders. Our team confirms sourcing and delivery schedule after placement.</string>
+    <string name="product_grade_format">Grade %1$s</string>
+    <string name="product_sold_by">Supplied by AgriConnect</string>
+    <string name="action_view_details">View Details</string>
+    <string name="action_clear_filter">Show All</string>
+
+    <!-- Product detail sheet -->
+    <string name="detail_sheet_title">Product Summary</string>
+    <string name="detail_available_label">Availability</string>
+    <string name="detail_price_label">Approved Price</string>
+    <string name="detail_grade_label">Quality Grade</string>
+    <string name="detail_unit_label">Unit</string>
+    <string name="detail_privacy_note">Farmers upload produce to AgriConnect Kenya. Our team verifies quality and pricing before publishing it to the live product list.</string>
+    <string name="detail_demo_order_note">Orders are reviewed by the AgriConnect team after placement to confirm delivery schedule.</string>
+    <string name="action_close">Close</string>
+
+    <!-- Become a Farmer sheet -->
+    <string name="farmer_sheet_title">Become a Verified Farmer</string>
+    <string name="farmer_sheet_subtitle">Upload your produce for verification and marketplace listing</string>
+    <string name="farmer_step_1_title">Register with phone &amp; email</string>
+    <string name="farmer_step_1_body">Use your Kenyan mobile number (07XX / 01XX or +254) and email address.</string>
+    <string name="farmer_step_2_title">Submit ID &amp; farm details</string>
+    <string name="farmer_step_2_body">Upload your ID and county location for quick admin verification.</string>
+    <string name="farmer_step_3_title">List harvest &amp; get paid</string>
+    <string name="farmer_step_3_body">Once verified, upload produce grade, quantity, asking price, and photos. After verification, your produce goes to the product list.</string>
+    <string name="farmer_sheet_privacy_promise">Workflow: You upload your produce, our team verifies quality and pricing, and verified items go straight to the product list.</string>
+    <string name="farmer_sheet_stage_note">Account registration, verification, and produce uploads are active inside the Farmer Portal.</string>
+
+    <!-- How It Works -->
+    <string name="section_how_title">How It Works</string>
+    <string name="section_how_subtitle">Simple, verified process from farm upload to marketplace listing</string>
+    <string name="how_step_1_title">Farmers upload their produce</string>
+    <string name="how_step_1_body">After account verification, farmers upload produce details, grade, quantity, asking price, county, and photos to AgriConnect.</string>
+    <string name="how_step_2_title">AgriConnect verifies &amp; approves</string>
+    <string name="how_step_2_body">Our team checks product quality, grade, unit, transport and handling costs, and approves fair KSh selling prices.</string>
+    <string name="how_step_3_title">Verified products go to the product list</string>
+    <string name="how_step_3_body">Once verified, products appear on the live catalog where homes, restaurants, schools, retailers, and wholesalers can order.</string>
+
+    <!-- Benefits -->
+    <string name="section_benefits_title">Built for Farmers &amp; Buyers</string>
+    <string name="section_benefits_subtitle">Streamlined produce upload, quality verification, and dependable fulfillment</string>
+    <string name="benefits_farmers_heading">For Farmers</string>
+    <string name="benefit_farmer_1">Upload your produce directly for fast quality verification</string>
+    <string name="benefit_farmer_2">Approved produce is published straight to the product list</string>
+    <string name="benefit_farmer_3">Clear view of your submissions, accepted stock, and payments</string>
+    <string name="benefits_buyers_heading">For Buyers</string>
+    <string name="benefit_buyer_1">One verified catalog for consistent graded volume</string>
+    <string name="benefit_buyer_2">Transparent KSh pricing approved before publishing</string>
+    <string name="benefit_buyer_3">Serves households, institutions, hotels, retailers &amp; wholesalers</string>
+
+    <!-- Standards -->
+    <string name="section_standards_title">Our Standards</string>
+    <string name="standard_ksh_title">KSh &amp; Metric</string>
+    <string name="standard_ksh_body">Clear Kenya Shilling prices across kg, 90 kg bags, trays, litres, and crates.</string>
+    <string name="standard_counties_title">47 Counties</string>
+    <string name="standard_counties_body">Designed for Kenyan phone formats and county-level sourcing operations.</string>
+    <string name="standard_kiswahili_title">EN &amp; Kiswahili Ready</string>
+    <string name="standard_kiswahili_body">All app text is centralized in language resources for easy Kiswahili translation.</string>
+    <string name="standard_privacy_title">Verified Listings</string>
+    <string name="standard_privacy_body">Farmers upload produce and our team verifies every item before it joins the product list.</string>
+
+    <!-- Footer -->
+    <string name="footer_privacy_statement">AgriConnect Kenya reviews every farmer upload and publishes verified produce directly to the marketplace catalog at approved KSh prices.</string>
+    <string name="footer_demo_notice">All listings are supplied directly by AgriConnect Kenya at approved KSh prices.</string>
+    <string name="footer_live_notice">All listings are supplied directly by AgriConnect Kenya at approved KSh prices.</string>
+    <string name="footer_copyright">© 2026 AgriConnect Kenya. All rights reserved.</string>
+    <string name="footer_currency_note">Currency: KSh • Units: Metric</string>
+    <string name="footer_roles_note">Portal ready for Farmer, Buyer &amp; Admin roles</string>
+
+    <!-- Content descriptions -->
+    <string name="cd_demo_notice_icon">Verification information</string>
+    <string name="cd_category_icon">Category icon</string>
+    <string name="cd_product_image">Product photo for %1$s</string>
+    <string name="cd_privacy_icon">Quality verification</string>
+    <string name="cd_check_icon">Included benefit</string>
+    <string name="cd_scroll_top">Back to top</string>
+    <string name="cd_language_ready">Language selector</string>
+    <string name="lang_en">EN</string>
+    <string name="lang_sw_soon">SW soon</string>
+
+    <!-- Process info sheet -->
+    <string name="action_view_privacy">How Verification Works</string>
+    <string name="privacy_sheet_title">How Verification Works</string>
+    <string name="privacy_sheet_subtitle">From farmer upload to the live product list</string>
+    <string name="privacy_rule_1">Farmers upload their produce details, grade, quantity, asking price, and photos.</string>
+    <string name="privacy_rule_2">Our team checks product quality, confirms grades, and approves the final KSh price.</string>
+    <string name="privacy_rule_3">Verified items are immediately published to the marketplace product list.</string>
+    <string name="privacy_rule_4">Orders are tracked end-to-end and confirmed before payment is marked Paid.</string>
+    <string name="privacy_sheet_architecture_note">All verification approvals and catalog publications are logged on the backend.</string>
+
+    <!-- Stage 2: Account & Auth -->
+    <string name="action_sign_in">Sign In</string>
+    <string name="action_account">Account</string>
+    <string name="action_sign_in_google">Continue with Google</string>
+    <string name="action_sign_out">Sign Out</string>
+    <string name="action_back_home">Back to Marketplace</string>
+    <string name="action_register_as_farmer">Register / Sign In as Farmer</string>
+    <string name="auth_screen_title">AgriConnect Kenya Accounts</string>
+    <string name="auth_screen_subtitle">Create a buyer or farmer account with your email and password, or continue with Google.</string>
+    <string name="auth_role_summary_title">How accounts work</string>
+    <string name="auth_role_farmer_summary">Farmers verify email &amp; phone, submit ID and farm details, and stay Pending until approved by an admin.</string>
+    <string name="auth_role_buyer_summary">Buyers choose their buyer type (individual, company, institution, restaurant, retailer, wholesaler, or other).</string>
+    <string name="auth_role_admin_summary">Admin accounts are provisioned on the server side only. Self-registration as admin is disabled.</string>
+    <string name="auth_provider_note">Both Email &amp; Password sign-up and Google Sign-In are supported. Phone SMS code verification and cloud ID photo storage activate once enabled in the Firebase Console.</string>
+
+    <!-- Role Selection -->
+    <string name="role_select_title">Choose Your Account Type</string>
+    <string name="role_select_subtitle">Select how you want to use AgriConnect Kenya — buy verified produce or upload products for verification.</string>
+    <string name="role_farmer_title">I am a Farmer</string>
+    <string name="role_farmer_body">Submit farm and ID details, verify phone &amp; email, and wait for admin approval before listing produce.</string>
+    <string name="role_buyer_title">I am a Buyer</string>
+    <string name="role_buyer_body">Buy combined, quality-graded stock from AgriConnect Kenya for home or business use.</string>
+    <string name="role_admin_locked_note">Staff &amp; CEO admin accounts are created only from the server side in /admins/{uid} and cannot be chosen here.</string>
+    <string name="action_continue">Continue</string>
+
+    <!-- Status labels -->
+    <string name="status_pending">PENDING APPROVAL</string>
+    <string name="status_approved">APPROVED</string>
+    <string name="status_rejected">REJECTED</string>
+    <string name="status_verified">Verified</string>
+    <string name="status_unverified">Unverified</string>
+
+    <!-- Farmer Portal -->
+    <string name="farmer_portal_title">Farmer Verification</string>
+    <string name="farmer_pending_title">Your application is Pending Review</string>
+    <string name="farmer_pending_body">An AgriConnect admin must review your details and approve your account before you can submit produce.</string>
+    <string name="farmer_approved_title">Account Approved — Verified Farmer</string>
+    <string name="farmer_approved_body">Your farm is verified with AgriConnect Kenya. Open the My Produce tab to submit harvests and track payouts.</string>
+    <string name="farmer_rejected_title">Application Rejected — Action Needed</string>
+    <string name="farmer_rejected_reason_label">Admin reason:</string>
+    <string name="farmer_rejected_body">Update your details below and resubmit. Your account will return to Pending Review.</string>
+    <string name="farmer_section_verification">Email &amp; Phone Verification</string>
+    <string name="farmer_email_label">Email address</string>
+    <string name="action_send_verification_email">Send Verification Email</string>
+    <string name="farmer_phone_label">Kenyan Phone (07XX, 01XX, or +254...)</string>
+    <string name="action_send_sms_code">Send SMS Code</string>
+    <string name="farmer_sms_code_label">6-digit SMS Code</string>
+    <string name="action_verify_code">Verify Code</string>
+    <string name="farmer_section_farm_details">Farmer &amp; Farm Details</string>
+    <string name="field_full_name">Full Name</string>
+    <string name="field_county">Kenyan County</string>
+    <string name="field_farm_name">Farm Name</string>
+    <string name="field_farm_size">Farm Size (acres)</string>
+    <string name="field_primary_produce">Main Produce (e.g. Tomatoes, Maize)</string>
+    <string name="farmer_section_documents">ID Document &amp; Farm Photo</string>
+    <string name="action_pick_id_photo">Select ID Photo</string>
+    <string name="action_pick_farm_photo">Select Farm Photo</string>
+    <string name="doc_not_selected">No file selected yet</string>
+    <string name="doc_storage_setup_note">Selected locally using the Android Photo Picker (no broad storage permission). Cloud upload activates once Firebase Storage is enabled in the Firebase Console.</string>
+    <string name="action_submit_farmer_application">Submit for Approval</string>
+    <string name="action_resubmit_farmer_application">Update &amp; Resubmit (Pending)</string>
+
+    <!-- Buyer Portal -->
+    <string name="buyer_portal_title">Buyer Account</string>
+    <string name="buyer_portal_subtitle">Manage your AgriConnect Kenya buyer profile</string>
+    <string name="field_buyer_type">Buyer Type</string>
+    <string name="field_org_optional">Company / Organization Name (optional)</string>
+    <string name="action_save_buyer_profile">Save Buyer Profile</string>
+    <string name="buyer_privacy_banner">Browse verified produce uploaded by farmers, approved by our team, and listed directly in the marketplace.</string>
+
+    <!-- Buyer Types -->
+    <string name="buyer_type_individual">Individual</string>
+    <string name="buyer_type_company">Company</string>
+    <string name="buyer_type_institution">Institution</string>
+    <string name="buyer_type_restaurant">Restaurant</string>
+    <string name="buyer_type_retailer">Retailer</string>
+    <string name="buyer_type_wholesaler">Wholesaler</string>
+    <string name="buyer_type_other">Other</string>
+
+    <!-- Admin Portal -->
+    <string name="admin_portal_title">Admin Verification Desk</string>
+    <string name="admin_portal_subtitle">Server-authorized account • Approve or reject farmers with a clear reason</string>
+    <string name="admin_server_badge">SERVER ADMIN</string>
+    <string name="admin_tab_farmers">Farmers</string>
+    <string name="admin_tab_buyers">Buyers</string>
+    <string name="admin_filter_all">All</string>
+    <string name="admin_filter_pending">Pending</string>
+    <string name="admin_filter_approved">Approved</string>
+    <string name="admin_filter_rejected">Rejected</string>
+    <string name="action_approve">Approve</string>
+    <string name="action_reject">Reject</string>
+    <string name="admin_reject_dialog_title">Reject Farmer Application</string>
+    <string name="admin_reject_dialog_body">Enter a clear reason so the farmer knows what to fix before resubmitting.</string>
+    <string name="admin_reject_reason_hint">e.g. ID photo is unclear or phone number could not be verified.</string>
+    <string name="admin_confirm_reject">Confirm Rejection</string>
+    <string name="action_cancel">Cancel</string>
+    <string name="admin_empty_farmers">No farmer applications match this filter yet.</string>
+    <string name="admin_empty_buyers">No registered buyers yet.</string>
+    <string name="admin_stat_pending">Pending</string>
+    <string name="admin_stat_approved">Approved</string>
+    <string name="admin_stat_rejected">Rejected</string>
+    <string name="admin_stat_buyers">Buyers</string>
+    <string name="admin_add_staff_note">Super Admin / CEO assigns and locks staff duties in the Staff &amp; Duties tab. Staff accounts can only view and edit areas granted to them — enforced in both the app and Firestore security rules.</string>
+
+    <!-- Stage 3: Live badge & Produce Submissions -->
+    <string name="badge_live">LIVE</string>
+    <string name="farmer_tab_profile">Profile</string>
+    <string name="farmer_tab_produce">My Produce</string>
+    <string name="farmer_submit_title">Submit Produce to AgriConnect</string>
+    <string name="farmer_submit_locked">Only admin-approved farmers can submit produce. Once your verification status is APPROVED, this form unlocks automatically.</string>
+    <string name="farmer_my_submissions_title">My Submissions &amp; Payouts</string>
+    <string name="farmer_no_submissions">You have not submitted any produce yet.</string>
+    <string name="field_product_type">Produce Name (e.g. Tomatoes)</string>
+    <string name="field_category">Category</string>
+    <string name="field_grade">Grade</string>
+    <string name="field_unit">Unit (e.g. kg, 90 kg bag, tray)</string>
+    <string name="field_quantity">Quantity</string>
+    <string name="field_asking_price">Asking Price per Unit (KSh)</string>
+    <string name="field_harvest_date">Harvest Date (YYYY-MM-DD)</string>
+    <string name="action_add_produce_photo">Add Produce Photo</string>
+    <string name="action_submit_produce">Submit Produce</string>
+    <string name="submission_status_submitted">PENDING REVIEW</string>
+    <string name="submission_status_accepted">ACCEPTED</string>
+    <string name="submission_status_rejected">REJECTED</string>
+    <string name="payment_status_unpaid">UNPAID</string>
+    <string name="payment_status_partial">PARTIAL</string>
+    <string name="payment_status_paid">PAID</string>
+
+    <!-- Stage 3: Admin Submissions, Stock & Pricing, Payouts -->
+    <string name="admin_tab_submissions">Submissions</string>
+    <string name="admin_tab_pricing">Stock &amp; Pricing</string>
+    <string name="admin_accept_dialog_title">Accept Submission</string>
+    <string name="admin_accepted_qty_label">Accepted Quantity</string>
+    <string name="admin_accepted_price_label">Accepted Price per Unit (KSh)</string>
+    <string name="admin_reject_submission_title">Reject Produce Submission</string>
+    <string name="admin_record_payment_title">Record Farmer Payment</string>
+    <string name="admin_payment_amount_label">Payment Amount (KSh)</string>
+    <string name="admin_payment_ref_label">Reference (e.g. M-Pesa Code / Bank Ref)</string>
+    <string name="action_accept">Accept</string>
+    <string name="action_record_payment">Record Payment</string>
+    <string name="admin_pricing_title">Combine Stock &amp; Pricing</string>
+    <string name="admin_pricing_subtitle">Combine accepted submissions where product, grade, and unit match. Only admin-approved prices are published.</string>
+    <string name="admin_load_test_case">Load Test Case (300kg@50 + 200kg@60)</string>
+    <string name="admin_test_case_notice">Calculator preview — values are saved to the live catalog only when you click Publish Approved Price.</string>
+    <string name="admin_target_margin_label">Default Target Margin (%)</string>
+    <string name="action_save_margin">Save Default</string>
+    <string name="admin_expenses_title">Batch Expenses &amp; Spoilage</string>
+    <string name="expense_transport">Transport (KSh)</string>
+    <string name="expense_labour">Labour (KSh)</string>
+    <string name="expense_packaging">Packaging (KSh)</string>
+    <string name="expense_storage">Storage (KSh)</string>
+    <string name="expense_payment_charges">Payment Charges (KSh)</string>
+    <string name="expense_other">Other Expenses (KSh)</string>
+    <string name="expense_other_desc">Other Expense Description</string>
+    <string name="expense_spoilage">Expected Spoilage (%)</string>
+    <string name="admin_override_price_label">Company Selling Price Override (KSh / unit)</string>
+    <string name="warning_below_cost">WARNING: Price is BELOW landed cost! This batch will lose money.</string>
+    <string name="action_save_draft">Save Draft (Private)</string>
+    <string name="action_publish_price">Publish Approved Price</string>
+    <string name="action_unpublish">Unpublish</string>
+    <string name="admin_empty_submissions">No farmer produce submissions yet.</string>
+    <string name="admin_empty_accepted_groups">Accept at least one farmer submission to group stock by product, grade, and unit, or tap Load Test Case to verify the formula.</string>
+    <string name="admin_payout_summary_title">Farmer Payout Summary</string>
+
+    <!-- Stage 4: Marketplace Search, Filters, Favourites, Cart, Checkout & Orders -->
+    <string name="marketplace_search_hint">Search tomatoes, maize, eggs…</string>
+    <string name="filter_favorites_only">Favourites</string>
+    <string name="filter_price_all">Any Price</string>
+    <string name="filter_price_under_200">Under KSh 200</string>
+    <string name="filter_price_200_1000">KSh 200–1,000</string>
+    <string name="filter_price_over_1000">Over KSh 1,000</string>
+    <string name="sort_default">Featured</string>
+    <string name="sort_price_low">Price: Low–High</string>
+    <string name="sort_price_high">Price: High–Low</string>
+    <string name="action_add_to_cart">Add to Cart</string>
+    <string name="action_view_cart">Cart</string>
+    <string name="action_checkout">Proceed to Checkout</string>
+    <string name="action_place_order">Place Order</string>
+    <string name="action_report_issue">Report Issue / Dispute</string>
+    <string name="action_mark_all_read">Mark All Read</string>
+    <string name="cart_title">Your Cart &amp; Checkout</string>
+    <string name="cart_empty_title">Your cart is empty</string>
+    <string name="cart_empty_body">Add LIVE published products from the marketplace to place an order.</string>
+    <string name="demo_cannot_checkout_note">Add this item to your cart to place an order. Our team confirms delivery schedule after checkout.</string>
+    <string name="out_of_stock_label">Out of Stock</string>
+    <string name="related_products_title">Related Products</string>
+    <string name="checkout_delivery_title">Delivery Details</string>
+    <string name="field_delivery_address">Delivery Address (Street, Building, Estate)</string>
+    <string name="field_delivery_method">Delivery Method</string>
+    <string name="field_delivery_notes">Delivery Notes (optional)</string>
+    <string name="checkout_payment_honesty_note">Orders are placed as UNPAID. Payment is only marked Paid once confirmed by a payment provider or an AgriConnect admin.</string>
+    <string name="buyer_tab_profile">Profile</string>
+    <string name="buyer_tab_orders">Orders</string>
+    <string name="buyer_tab_alerts">Alerts</string>
+    <string name="buyer_tab_disputes">Disputes</string>
+    <string name="buyer_no_orders">No orders placed yet. Explore the marketplace to order LIVE stock.</string>
+    <string name="buyer_no_notifications">No notifications yet. Order updates appear here in real time.</string>
+    <string name="buyer_no_complaints">No complaints or disputes submitted.</string>
+    <string name="admin_tab_orders">Orders</string>
+    <string name="admin_tab_disputes">Disputes</string>
+    <string name="admin_empty_orders">No buyer orders yet.</string>
+    <string name="admin_empty_disputes">No buyer complaints or disputes yet.</string>
+</resources>
