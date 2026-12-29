@@ -86,7 +86,14 @@ export function renderHomeView(state) {
           `;
         })
         .join("")
-    : `
+    : state.catalogLoadedFromServer && state.publicCatalog.length === 0
+      ? `
+      <div class="card" style="grid-column: 1 / -1; text-align: center; padding: 28px 16px;">
+        <h3>No live produce listed yet</h3>
+        <p class="muted">Fresh verified produce will appear here as soon as the AgriConnect team publishes new listings.</p>
+      </div>
+    `
+      : `
       <div class="card" style="grid-column: 1 / -1; text-align: center; padding: 28px 16px;">
         <h3>No matching produce found</h3>
         <p class="muted">Try another search term, switch category to All, or clear your filters.</p>
@@ -231,7 +238,7 @@ export function renderProductModalHtml(product, state) {
         <div class="card-subtle small">
           Verified after farmer upload and quality inspection before listing live.
         </div>
-        <form id="product-add-form" class="row" data-product-id="${escapeHtml(product.id)}">
+        <form id="product-add-form" class="row" data-product-id="${escapeHtml(product.id)}" novalidate>
           <div class="field" style="width: 120px;">
             <label for="detail-qty">Quantity</label>
             <input id="detail-qty" name="quantity" type="number" class="input" min="1" max="${maxQty}" value="1" required />
@@ -326,7 +333,7 @@ export function renderCartModalHtml(state) {
             </div>
           `
               : `
-            <form id="checkout-form" class="stack">
+            <form id="checkout-form" class="stack" novalidate>
               <div class="form-grid">
                 <div class="field">
                   <label for="co-address">Delivery Address</label>
@@ -403,7 +410,7 @@ export function renderAuthModalHtml(state) {
           <button type="button" class="tab-btn ${mode === "signup" ? "is-active" : ""}" data-action="set-auth-mode" data-mode="signup">Create Account</button>
         </div>
 
-        <form id="auth-form" class="stack" data-mode="${mode}">
+        <form id="auth-form" class="stack" data-mode="${mode}" novalidate>
           ${
             mode === "signup"
               ? `
@@ -471,7 +478,10 @@ export function renderVerifyEmailView(user) {
       <h2>Verify Your Email to Continue</h2>
       <p class="muted">We automatically sent a verification link to <strong>${escapeHtml(user?.email || "your inbox")}</strong>. Open the link on your phone or computer, then tap below.</p>
       <button type="button" class="btn btn-primary btn-block" data-action="check-email-verified">I've Verified — Continue</button>
-      <button type="button" class="btn btn-outline btn-block" data-action="sign-out">Sign Out</button>
+      <div class="row-wrap">
+        <button type="button" class="btn btn-outline" style="flex: 1;" data-nav="home">&larr; Back to Home</button>
+        <button type="button" class="btn btn-outline" style="flex: 1;" data-action="sign-out">Sign Out</button>
+      </div>
     </section>
   `;
 }
@@ -481,7 +491,7 @@ export function renderRoleSelectionView(user) {
     <section class="card" style="max-width: 520px; margin: 28px auto; padding: 24px 20px;">
       <h2>Complete Your Account</h2>
       <p class="muted">Signed in as <strong>${escapeHtml(user?.email || "")}</strong>. Choose how you'll use AgriConnect Kenya.</p>
-      <form id="role-select-form" class="stack">
+      <form id="role-select-form" class="stack" novalidate>
         <div class="field">
           <label for="rs-name">Full Name</label>
           <input id="rs-name" name="displayName" class="input" value="${escapeHtml(user?.displayName || "")}" required />
@@ -491,7 +501,10 @@ export function renderRoleSelectionView(user) {
           <button type="submit" name="role" value="FARMER" class="btn btn-gold" style="flex: 1;">I'm a Farmer</button>
         </div>
       </form>
-      <button type="button" class="btn btn-outline btn-sm" data-action="sign-out">Sign Out</button>
+      <div class="row-wrap">
+        <button type="button" class="btn btn-outline btn-sm" style="flex: 1;" data-nav="home">&larr; Back to Home</button>
+        <button type="button" class="btn btn-outline btn-sm" style="flex: 1;" data-action="sign-out">Sign Out</button>
+      </div>
     </section>
   `;
 }

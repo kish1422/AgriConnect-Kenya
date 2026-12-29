@@ -186,7 +186,6 @@ fun AdminPortalScreen(
     onSaveVaultEndpoint: (String) -> Unit = {},
     onSaveIntegration: (BackendIntegration, String, String, Boolean, Map<String, String>, Map<String, String>) -> Unit = { _, _, _, _, _, _ -> },
     catalogProducts: List<PublicCatalogDoc> = emptyList(),
-    onSyncStarterData: () -> Unit = {},
     onSaveManagedProduct: (
         existingListingId: String?,
         name: String,
@@ -388,26 +387,10 @@ fun AdminPortalScreen(
             if (activeTab == AdminTabKey.FARMERS) {
                 if (filteredFarmers.isEmpty()) {
                     item {
-                        Column(
+                        EmptyListNotice(
+                            text = stringResource(R.string.admin_empty_farmers),
                             modifier = Modifier.widthIn(max = 760.dp),
-                            verticalArrangement = Arrangement.spacedBy(10.dp),
-                        ) {
-                            EmptyListNotice(
-                                text = stringResource(R.string.admin_empty_farmers),
-                            )
-                            if (adminAccess.isSuperAdmin && farmers.isEmpty()) {
-                                Button(
-                                    onClick = onSyncStarterData,
-                                    enabled = !isBusy,
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .heightIn(min = 48.dp)
-                                        .testTag("ceo_farmers_sync_button"),
-                                ) {
-                                    Text("Sync 12 Live Products & 16 Accounts")
-                                }
-                            }
-                        }
+                        )
                     }
                 } else {
                     items(filteredFarmers, key = { it.id.ifBlank { it.userId } }) { farmer ->
@@ -426,26 +409,10 @@ fun AdminPortalScreen(
             } else if (activeTab == AdminTabKey.BUYERS) {
                 if (buyers.isEmpty()) {
                     item {
-                        Column(
+                        EmptyListNotice(
+                            text = stringResource(R.string.admin_empty_buyers),
                             modifier = Modifier.widthIn(max = 760.dp),
-                            verticalArrangement = Arrangement.spacedBy(10.dp),
-                        ) {
-                            EmptyListNotice(
-                                text = stringResource(R.string.admin_empty_buyers),
-                            )
-                            if (adminAccess.isSuperAdmin) {
-                                Button(
-                                    onClick = onSyncStarterData,
-                                    enabled = !isBusy,
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .heightIn(min = 48.dp)
-                                        .testTag("ceo_buyers_sync_button"),
-                                ) {
-                                    Text("Sync 12 Live Products & 16 Accounts")
-                                }
-                            }
-                        }
+                        )
                     }
                 } else {
                     items(buyers, key = { it.id.ifBlank { it.userId } }) { buyer ->
@@ -480,7 +447,6 @@ fun AdminPortalScreen(
                         isSuperAdmin = adminAccess.isSuperAdmin,
                         defaultTargetMarginPercent = defaultTargetMarginPercent,
                         isBusy = isBusy,
-                        onSyncStarterData = onSyncStarterData,
                         onSaveManagedProduct = onSaveManagedProduct,
                         onDeleteManagedProduct = onDeleteManagedProduct,
                         onSaveDefaultMargin = onSaveDefaultMargin,

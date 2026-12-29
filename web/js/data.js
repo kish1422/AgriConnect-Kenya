@@ -21,15 +21,12 @@ import {
   where,
   onSnapshot,
   runTransaction,
-  writeBatch,
   serverTimestamp,
 } from "https://www.gstatic.com/firebasejs/11.6.0/firebase-firestore.js";
 import { auth, db, BOOTSTRAP_ADMIN_EMAILS } from "./firebase-config.js";
 import {
   COLLECTIONS,
-  STARTER_FARMERS,
-  STARTER_BUYERS,
-  BUNDLED_LIVE_CATALOG,
+  KENYAN_COUNTIES,
   normalizeKenyanPhone,
   generateOrderId,
   slugifyBatchKey,
@@ -187,10 +184,15 @@ export async function toggleFavoriteItem(buyerUid, listingId, currentSet) {
 }
 
 export async function saveBuyerProfile(user, existing, data) {
-  const cleanName = String(data.fullName || "").trim();
+  if (!user) throw new Error("Please sign in first.");
+  const email = String(user.email || "").trim();
+  if (!email) throw new Error("Your account must include an email address.");
+  const cleanName = String(data.fullName || "").trim().slice(0, 100);
   if (cleanName.length < 2) throw new Error("Full name must be at least 2 characters.");
   const phoneE164 = normalizeKenyanPhone(data.phone);
   if (!phoneE164) throw new Error("Enter a valid Kenyan phone number (07XX, 01XX, or +254...).");
+  const county = String(data.county || "").trim();
+  if (!KENYAN_COUNTIES.includes(county)) throw new Error("Select a valid Kenyan county.");
   const org = String(data.organizationName || "").trim().slice(0, 120);
   const ref = doc(db, COLLECTIONS.BUYER_PROFILES, user.uid);
 
@@ -199,9 +201,9 @@ export async function saveBuyerProfile(user, existing, data) {
       userId: user.uid,
       fullName: cleanName,
       buyerType: data.buyerType || "INDIVIDUAL",
-      email: user.email,
+      email,
       phoneE164,
-      county: data.county,
+      county,
       emailVerified: Boolean(user.emailVerified),
       createdAt: serverTimestamp(),
       updatedAt: serverTimestamp(),
@@ -214,7 +216,7 @@ export async function saveBuyerProfile(user, existing, data) {
       organizationName: org || null,
       buyerType: data.buyerType || "INDIVIDUAL",
       phoneE164,
-      county: data.county,
+      county,
       emailVerified: Boolean(user.emailVerified),
       updatedAt: serverTimestamp(),
     });
@@ -331,25 +333,33 @@ export async function markBuyerNotificationsRead(notifications) {
 // ---------------- FARMER ----------------
 
 export async function saveFarmerProfile(user, existing, data) {
-  const cleanName = String(data.fullName || "").trim();
-  const cleanFarm = String(data.farmName || "").trim();
-  const cleanProduce = String(data.primaryProduce || "").trim();
+  if (!user) throw new Error("Please sign in first.");
+  const email = String(user.email || "").trim();
+  if (!email) throw new Error("Your account must include an email address.");
+  if (existing?.verificationStatus === "APPROVED") {
+    throw new Error("Your farmer account is already verified and approved.");
+  }
+  const cleanName = String(data.fullName || "").trim().slice(0, 100);
+  const cleanFarm = String(data.farmName || "").trim().slice(0, 100);
+  const cleanProduce = String(data.primaryProduce || "").trim().slice(0, 120);
+  const county = String(data.county || "").trim();
   const acres = Number(data.farmSizeAcres);
   const phoneE164 = normalizeKenyanPhone(data.phone);
   if (cleanName.length < 2) throw new Error("Full name must be at least 2 characters.");
   if (!phoneE164) throw new Error("Enter a valid Kenyan phone number (07XX, 01XX, or +254...).");
-  if (cleanFarm.length < 2) throw new Error("Enter your farm name.");
-  if (!Number.isFinite(acres) || acres <= 0) throw new Error("Farm size must be greater than 0 acres.");
-  if (cleanProduce.length < 2) throw new Error("Enter your main produce.");
+  if (!KENYAN_COUNTIES.includes(county)) throw new Error("Select a valid Kenyan county.");
+  if (cleanFarm.length < 2) throw new Error("Enter your farm name (at least 2 characters).");
+  if (!Number.isFinite(acres) || acres <= 0 || acres > 100000) throw new Error("Farm size must be between 0.1 and 100,000 acres.");
+  if (cleanProduce.length < 2) throw new Error("Enter your main produce (at least 2 characters).");
 
   const ref = doc(db, COLLECTIONS.FARMER_PROFILES, user.uid);
   if (!existing) {
     await setDoc(ref, {
       userId: user.uid,
       fullName: cleanName,
-      email: user.email,
+      email,
       phoneE164,
-      county: data.county,
+      county,
       farmName: cleanFarm,
       farmSizeAcres: acres,
       primaryProduce: cleanProduce,
@@ -365,7 +375,7 @@ export async function saveFarmerProfile(user, existing, data) {
     await updateDoc(ref, {
       fullName: cleanName,
       phoneE164,
-      county: data.county,
+      county,
       farmName: cleanFarm,
       farmSizeAcres: acres,
       primaryProduce: cleanProduce,
@@ -669,39 +679,105 @@ export async function updateSupportTicket(ticketId, status, note) {
   });
 }
 
-export async function syncStarterCatalogAndDirectory(user) {
-  if (!user) throw new Error("Sign in as CEO / Super Admin first.");
-  let productsAdded = 0;
-  let farmersAdded = 0;
-  let buyersAdded = 0;
+// ---------------- SUPER ADMIN ONLY: PLATFORM MODE & SECRET VAULT ----------------
 
-  // Check all target docs in parallel so sync finishes in ~1-2 seconds instead of ~30s
-  const productChecks = BUNDLED_LIVE_CATALOG.map(async (item) => ({
-    item,
-    exists: (await getDoc(doc(db, COLLECTIONS.PUBLIC_CATALOG, item.id))).exists(),
-  }));
-  const farmerChecks = STARTER_FARMERS.map(async (f) => ({
-    f,
-    acctExists: (await getDoc(doc(db, COLLECTIONS.USER_ACCOUNTS, f.id))).exists(),
-    profExists: (await getDoc(doc(db, COLLECTIONS.FARMER_PROFILES, f.id))).exists(),
-  }));
-  const buyerChecks = STARTER_BUYERS.map(async (b) => ({
-    b,
-    acctExists: (await getDoc(doc(db, COLLECTIONS.USER_ACCOUNTS, b.id))).exists(),
-    profExists: (await getDoc(doc(db, COLLECTIONS.BUYER_PROFILES, b.id))).exists(),
-  }));
+function validateHttpsVaultEndpoint(rawUrl) {
+  const trimmed = String(rawUrl || "").trim();
+  let parsed;
+  try {
+    parsed = new URL(trimmed);
+  } catch {
+    throw new Error("Enter a valid HTTPS Cloud Function URL.");
+  }
+  if (parsed.protocol !== "https:") {
+    throw new Error("Backend vault endpoint must use HTTPS.");
+  }
+  const host = (parsed.hostname || "").toLowerCase();
+  if (!host) throw new Error("Backend vault endpoint is missing a hostname.");
+  if (host === "localhost" || host === "127.0.0.1" || host === "::1" || host.endsWith(".local")) {
+    throw new Error("Vault endpoint cannot point to a local/loopback address.");
+  }
+  if (/^(10\.|127\.|169\.254\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.)/.test(host)) {
+    throw new Error("Vault endpoint cannot point to a private or link-local IP address.");
+  }
+  return trimmed;
+}
 
-  const [prodResults, farmerResults, buyerResults] = await Promise.all([
-    Promise.all(productChecks),
-    Promise.all(farmerChecks),
-    Promise.all(buyerChecks),
-  ]);
-
-  const batch = writeBatch(db);
-  batch.set(
+export async function setLiveMode(user, enabled) {
+  if (!user) throw new Error("Please sign in as Super Admin.");
+  const now = Date.now();
+  await setDoc(
     doc(db, COLLECTIONS.PLATFORM_CONFIG, "global"),
     {
-      liveModeEnabled: true,
+      liveModeEnabled: Boolean(enabled),
+      updatedAtMillis: now,
+      updatedByUid: user.uid,
+      updatedByEmail: user.email || "",
+      updatedAt: serverTimestamp(),
+    },
+    { merge: true }
+  );
+  await addDoc(collection(db, COLLECTIONS.ADMIN_AUDIT_LOGS), {
+    actionType: "PLATFORM_MODE_CHANGED",
+    entityType: "PLATFORM_CONFIG",
+    entityId: "global",
+    summary: enabled
+      ? "Super Admin switched platform to LIVE MODE."
+      : "Super Admin switched platform to DEMO PREVIEW MODE.",
+    actorUid: user.uid,
+    actorEmail: user.email || "",
+    createdAtMillis: now,
+    createdAt: serverTimestamp(),
+  }).catch(() => {});
+}
+
+export async function saveVaultEndpointUrl(user, urlInput) {
+  if (!user) throw new Error("Please sign in as Super Admin.");
+  const trimmed = String(urlInput || "").trim();
+  const safeUrl = trimmed ? validateHttpsVaultEndpoint(trimmed) : "";
+  await setDoc(
+    doc(db, COLLECTIONS.PLATFORM_CONFIG, "global"),
+    {
+      vaultEndpointUrl: safeUrl,
+      updatedAtMillis: Date.now(),
+      updatedByUid: user.uid,
+      updatedByEmail: user.email || "",
+      updatedAt: serverTimestamp(),
+    },
+    { merge: true }
+  );
+  return safeUrl;
+}
+
+export async function saveIntegrationConfigAndPushSecrets({
+  user,
+  vaultEndpointUrl,
+  integration,
+  environment,
+  provider,
+  enabled,
+  metadata,
+  secrets,
+}) {
+  if (!user) throw new Error("Please sign in as Super Admin.");
+  const safeEnv = environment === "PRODUCTION" ? "PRODUCTION" : "SANDBOX";
+  const cleanMeta = {};
+  for (const [k, v] of Object.entries(metadata || {})) {
+    const lk = k.toLowerCase();
+    if (!lk.includes("secret") && !lk.includes("key") && !lk.includes("pass")) {
+      const val = String(v || "").trim().slice(0, 200);
+      if (val) cleanMeta[k] = val;
+    }
+  }
+
+  await setDoc(
+    doc(db, COLLECTIONS.INTEGRATION_CONFIGS, integration.id),
+    {
+      integrationId: integration.id,
+      environment: safeEnv,
+      provider: String(provider || integration.defaultProvider).trim().slice(0, 80),
+      enabled: Boolean(enabled),
+      metadata: cleanMeta,
       updatedAtMillis: Date.now(),
       updatedByUid: user.uid,
       updatedByEmail: user.email || "",
@@ -710,94 +786,61 @@ export async function syncStarterCatalogAndDirectory(user) {
     { merge: true }
   );
 
-  for (const { item, exists } of prodResults) {
-    if (!exists) {
-      batch.set(doc(db, COLLECTIONS.PUBLIC_CATALOG, item.id), {
-        name: item.name,
-        category: item.category,
-        grade: item.grade,
-        unit: item.unit,
-        approvedPriceKsh: Math.round(item.approvedPriceKsh),
-        availableQuantity: Number(item.availableQuantity),
-        shortDescription: item.shortDescription,
-        active: true,
-        publishedAt: serverTimestamp(),
-        updatedAt: serverTimestamp(),
-      });
-      productsAdded++;
-    }
+  const nonEmptySecrets = {};
+  for (const [k, v] of Object.entries(secrets || {})) {
+    const trimmed = String(v || "").trim();
+    if (trimmed) nonEmptySecrets[k] = trimmed;
   }
 
-  for (const { f, acctExists, profExists } of farmerResults) {
-    if (!acctExists) {
-      batch.set(doc(db, COLLECTIONS.USER_ACCOUNTS, f.id), {
-        userId: f.id,
-        role: "FARMER",
-        email: f.email,
-        displayName: f.fullName,
-        emailVerified: f.verified,
-        createdAt: serverTimestamp(),
-        updatedAt: serverTimestamp(),
-      });
-    }
-    if (!profExists) {
-      const payload = {
-        userId: f.id,
-        fullName: f.fullName,
-        email: f.email,
-        phoneE164: f.phoneE164,
-        county: f.county,
-        farmName: f.farmName,
-        farmSizeAcres: f.farmSizeAcres,
-        primaryProduce: f.primaryProduce,
-        idDocumentStatus: "NOT_UPLOADED",
-        farmPhotoStatus: "NOT_UPLOADED",
-        emailVerified: f.verified,
-        phoneVerified: f.verified,
-        verificationStatus: f.verified ? "APPROVED" : "PENDING",
-        createdAt: serverTimestamp(),
-        updatedAt: serverTimestamp(),
-      };
-      if (f.verified) {
-        payload.reviewedByAdminUid = user.uid;
-        payload.reviewedAt = serverTimestamp();
-      }
-      batch.set(doc(db, COLLECTIONS.FARMER_PROFILES, f.id), payload);
-      farmersAdded++;
-    }
+  if (Object.keys(nonEmptySecrets).length === 0) {
+    return {
+      storedOnServer: false,
+      message: `Saved non-secret settings for ${integration.title}. No new secret key was entered.`,
+    };
   }
 
-  for (const { b, acctExists, profExists } of buyerResults) {
-    if (!acctExists) {
-      batch.set(doc(db, COLLECTIONS.USER_ACCOUNTS, b.id), {
-        userId: b.id,
-        role: "BUYER",
-        email: b.email,
-        displayName: b.fullName,
-        emailVerified: b.verified,
-        createdAt: serverTimestamp(),
-        updatedAt: serverTimestamp(),
-      });
-    }
-    if (!profExists) {
-      const payload = {
-        userId: b.id,
-        fullName: b.fullName,
-        buyerType: b.buyerType,
-        email: b.email,
-        phoneE164: b.phoneE164,
-        county: b.county,
-        emailVerified: b.verified,
-        allowPayAfterDelivery: false,
-        createdAt: serverTimestamp(),
-        updatedAt: serverTimestamp(),
-      };
-      if (b.organizationName) payload.organizationName = b.organizationName;
-      batch.set(doc(db, COLLECTIONS.BUYER_PROFILES, b.id), payload);
-      buyersAdded++;
-    }
+  const cleanVaultUrl = String(vaultEndpointUrl || "").trim();
+  if (!cleanVaultUrl) {
+    return {
+      storedOnServer: false,
+      message: `Non-secret settings saved. Secret key was NOT stored in the browser for security. Paste your deployed saveIntegrationSecret HTTPS URL above to push secrets into Google Cloud Secret Manager.`,
+    };
   }
 
-  await batch.commit();
-  return { productsAdded, farmersAdded, buyersAdded };
+  const safeVaultUrl = validateHttpsVaultEndpoint(cleanVaultUrl);
+  const idToken = await user.getIdToken(false);
+  if (!idToken) throw new Error("Could not verify Super Admin session token.");
+
+  const resp = await fetch(safeVaultUrl, {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/json",
+      Authorization: `Bearer ${idToken}`,
+    },
+    body: JSON.stringify({
+      integrationId: integration.id,
+      environment: safeEnv,
+      provider: String(provider || integration.defaultProvider).trim(),
+      metadata: cleanMeta,
+      secrets: nonEmptySecrets,
+    }),
+  });
+
+  const text = await resp.text();
+  let json = {};
+  try {
+    json = text ? JSON.parse(text) : {};
+  } catch {
+    json = {};
+  }
+  if (!resp.ok) {
+    throw new Error(json.error || `Backend vault returned HTTP ${resp.status}.`);
+  }
+  const storedKeys = Array.isArray(json.storedKeys) ? json.storedKeys : Object.keys(nonEmptySecrets);
+  return {
+    storedOnServer: true,
+    storedKeys,
+    message: `${integration.title}: ${storedKeys.length} key(s) securely stored in backend Secret Manager.`,
+  };
 }
+

@@ -5,7 +5,7 @@ import {
 import { auth } from "./firebase-config.js";
 import {
   COLLECTIONS,
-  BUNDLED_LIVE_CATALOG,
+  BACKEND_INTEGRATIONS,
   escapeHtml,
   formatKsh,
   calculateProductPricing,
@@ -43,7 +43,9 @@ import {
   upsertStaffMember,
   toggleStaffActive,
   updateSupportTicket,
-  syncStarterCatalogAndDirectory,
+  setLiveMode,
+  saveVaultEndpointUrl,
+  saveIntegrationConfigAndPushSecrets,
 } from "./data.js";
 import { downloadCsv, formatEatDateKey } from "./analytics.js";
 import {
@@ -109,8 +111,10 @@ const state = {
   adminStaff: [],
   adminUserAccounts: [],
   adminTickets: [],
+  platformConfig: null,
+  integrationConfigs: {},
   favorites: new Set(),
-  publicCatalog: [...BUNDLED_LIVE_CATALOG],
+  publicCatalog: [],
   catalogLoadedFromServer: false,
   serverHasAnyCatalog: false,
   paymentConfig: null,
@@ -136,6 +140,26 @@ const state = {
 let userUnsubs = [];
 let adminUnsubs = [];
 let activeAdminKey = "";
+let pendingRender = false;
+let focusFlushTimer = null;
+
+function isFormInputFocused() {
+  const active = document.activeElement;
+  if (!active || active === document.body) return false;
+  const tag = active.tagName;
+  if (tag !== "INPUT" && tag !== "TEXTAREA" && tag !== "SELECT") return false;
+  if (active.id === "catalog-search") return false;
+  return Boolean(active.closest("#app-main") || active.closest("#modal-root"));
+}
+
+function scheduleBackgroundRender() {
+  if (isFormInputFocused()) {
+    pendingRender = true;
+    return;
+  }
+  pendingRender = false;
+  render();
+}
 
 function clearUnsubs(list) {
   while (list.length) {
@@ -180,6 +204,8 @@ function refreshAdminSubscriptions() {
   state.adminStaff = [];
   state.adminUserAccounts = [];
   state.adminTickets = [];
+  state.platformConfig = null;
+  state.integrationConfigs = {};
 
   if (!state.adminAccess) return;
   const isCeo = state.adminAccess.isSuperAdmin;
@@ -189,7 +215,7 @@ function refreshAdminSubscriptions() {
     adminUnsubs.push(
       subscribeAllCatalogForAdmin((items) => {
         state.adminCatalog = items;
-        if (state.route === "portal") render();
+        if (state.route === "portal") scheduleBackgroundRender();
       })
     );
   }
@@ -197,7 +223,7 @@ function refreshAdminSubscriptions() {
     adminUnsubs.push(
       subscribeCollection(COLLECTIONS.ADMIN_BATCHES, (items) => {
         state.adminBatches = items;
-        if (state.route === "portal") render();
+        if (state.route === "portal") scheduleBackgroundRender();
       })
     );
   }
@@ -205,7 +231,7 @@ function refreshAdminSubscriptions() {
     adminUnsubs.push(
       subscribeCollection(COLLECTIONS.FARMER_PROFILES, (items) => {
         state.adminFarmers = items;
-        if (state.route === "portal") render();
+        if (state.route === "portal") scheduleBackgroundRender();
       })
     );
   }
@@ -213,7 +239,7 @@ function refreshAdminSubscriptions() {
     adminUnsubs.push(
       subscribeCollection(COLLECTIONS.BUYER_PROFILES, (items) => {
         state.adminBuyers = items;
-        if (state.route === "portal") render();
+        if (state.route === "portal") scheduleBackgroundRender();
       })
     );
   }
@@ -221,7 +247,7 @@ function refreshAdminSubscriptions() {
     adminUnsubs.push(
       subscribeCollection(COLLECTIONS.FARMER_SUBMISSIONS, (items) => {
         state.adminSubmissions = items;
-        if (state.route === "portal") render();
+        if (state.route === "portal") scheduleBackgroundRender();
       })
     );
   }
@@ -229,7 +255,7 @@ function refreshAdminSubscriptions() {
     adminUnsubs.push(
       subscribeCollection(COLLECTIONS.BUYER_ORDERS, (items) => {
         state.adminOrders = items;
-        if (state.route === "portal") render();
+        if (state.route === "portal") scheduleBackgroundRender();
       })
     );
   }
@@ -237,7 +263,7 @@ function refreshAdminSubscriptions() {
     adminUnsubs.push(
       subscribeCollection(COLLECTIONS.BUYER_COMPLAINTS, (items) => {
         state.adminComplaints = items;
-        if (state.route === "portal") render();
+        if (state.route === "portal") scheduleBackgroundRender();
       })
     );
   }
@@ -245,7 +271,7 @@ function refreshAdminSubscriptions() {
     adminUnsubs.push(
       subscribeCollection(COLLECTIONS.PAYMENT_RECEIPTS, (items) => {
         state.adminReceipts = items;
-        if (state.route === "portal") render();
+        if (state.route === "portal") scheduleBackgroundRender();
       })
     );
   }
@@ -253,7 +279,7 @@ function refreshAdminSubscriptions() {
     adminUnsubs.push(
       subscribeCollection(COLLECTIONS.SUPPORT_TICKETS, (items) => {
         state.adminTickets = items;
-        if (state.route === "portal") render();
+        if (state.route === "portal") scheduleBackgroundRender();
       })
     );
   }
@@ -261,11 +287,23 @@ function refreshAdminSubscriptions() {
     adminUnsubs.push(
       subscribeCollection(COLLECTIONS.STAFF_MEMBERS, (items) => {
         state.adminStaff = items;
-        if (state.route === "portal") render();
+        if (state.route === "portal") scheduleBackgroundRender();
       }),
       subscribeCollection(COLLECTIONS.USER_ACCOUNTS, (items) => {
         state.adminUserAccounts = items;
-        if (state.route === "portal") render();
+        if (state.route === "portal") scheduleBackgroundRender();
+      }),
+      subscribeDoc(COLLECTIONS.PLATFORM_CONFIG, "global", (d) => {
+        state.platformConfig = d;
+        if (state.route === "portal") scheduleBackgroundRender();
+      }),
+      subscribeCollection(COLLECTIONS.INTEGRATION_CONFIGS, (items) => {
+        const map = {};
+        for (const item of items) {
+          map[item.integrationId || item.id] = item;
+        }
+        state.integrationConfigs = map;
+        if (state.route === "portal") scheduleBackgroundRender();
       })
     );
   }
@@ -290,6 +328,8 @@ function attachUserSubscriptions(user) {
   state.buyerComplaints = [];
   state.farmerProfile = null;
   state.farmerSubmissions = [];
+  state.platformConfig = null;
+  state.integrationConfigs = {};
   state.favorites = new Set();
 
   if (!user) return;
@@ -297,46 +337,46 @@ function attachUserSubscriptions(user) {
   userUnsubs.push(
     subscribeDoc(COLLECTIONS.USER_ACCOUNTS, user.uid, (d) => {
       state.userAccount = d;
-      render();
+      scheduleBackgroundRender();
     }),
     subscribeDoc(COLLECTIONS.ADMINS, user.uid, (d) => {
       state.adminDoc = d;
       refreshAdminSubscriptions();
-      render();
+      scheduleBackgroundRender();
     }),
     subscribeDoc(COLLECTIONS.STAFF_MEMBERS, user.uid, (d) => {
       state.staffDoc = d;
       refreshAdminSubscriptions();
-      render();
+      scheduleBackgroundRender();
     }),
     subscribeDoc(COLLECTIONS.BUYER_PROFILES, user.uid, (d) => {
       state.buyerProfile = d;
-      render();
+      scheduleBackgroundRender();
     }),
     subscribeDoc(COLLECTIONS.BUYER_FAVORITES, user.uid, (d) => {
       const ids = Array.isArray(d?.listingIds) ? d.listingIds : [];
       state.favorites = new Set(ids);
-      render();
+      scheduleBackgroundRender();
     }),
     subscribeCollection(COLLECTIONS.BUYER_ORDERS, (items) => {
       state.buyerOrders = items;
-      if (state.route === "portal") render();
+      if (state.route === "portal") scheduleBackgroundRender();
     }, "buyerUid", user.uid),
     subscribeCollection(COLLECTIONS.BUYER_NOTIFICATIONS, (items) => {
       state.buyerNotifications = items;
-      if (state.route === "portal") render();
+      if (state.route === "portal") scheduleBackgroundRender();
     }, "buyerUid", user.uid),
     subscribeCollection(COLLECTIONS.BUYER_COMPLAINTS, (items) => {
       state.buyerComplaints = items;
-      if (state.route === "portal") render();
+      if (state.route === "portal") scheduleBackgroundRender();
     }, "buyerUid", user.uid),
     subscribeDoc(COLLECTIONS.FARMER_PROFILES, user.uid, (d) => {
       state.farmerProfile = d;
-      render();
+      scheduleBackgroundRender();
     }),
     subscribeCollection(COLLECTIONS.FARMER_SUBMISSIONS, (items) => {
       state.farmerSubmissions = items;
-      if (state.route === "portal") render();
+      if (state.route === "portal") scheduleBackgroundRender();
     }, "farmerUid", user.uid)
   );
 
@@ -375,7 +415,7 @@ function renderCustomActionModal(modal) {
             <h3>${escapeHtml(modal.title)}</h3>
             <button type="button" class="modal-close" data-action="close-modal" aria-label="Close">×</button>
           </div>
-          <form id="reason-prompt-form" class="stack">
+          <form id="reason-prompt-form" class="stack" novalidate>
             <div class="field">
               <label for="rp-reason">Reason</label>
               <textarea id="rp-reason" name="reason" class="textarea" placeholder="${escapeHtml(modal.placeholder || "Enter a clear reason…")}" required></textarea>
@@ -399,7 +439,7 @@ function renderCustomActionModal(modal) {
             <button type="button" class="modal-close" data-action="close-modal" aria-label="Close">×</button>
           </div>
           <p class="muted small"><strong>${escapeHtml(sub.productType)}</strong> from ${escapeHtml(sub.farmerName || "farmer")}</p>
-          <form id="accept-sub-form" class="stack" data-id="${escapeHtml(sub.id)}">
+          <form id="accept-sub-form" class="stack" data-id="${escapeHtml(sub.id)}" novalidate>
             <div class="form-grid">
               <div class="field">
                 <label for="as-qty">Accepted Qty (${escapeHtml(sub.unit)})</label>
@@ -430,7 +470,7 @@ function renderCustomActionModal(modal) {
             <button type="button" class="modal-close" data-action="close-modal" aria-label="Close">×</button>
           </div>
           <p class="muted small">Remaining owed to <strong>${escapeHtml(sub.farmerName || "farmer")}</strong>: KSh ${formatKsh(remaining)}</p>
-          <form id="payout-sub-form" class="stack" data-id="${escapeHtml(sub.id)}">
+          <form id="payout-sub-form" class="stack" data-id="${escapeHtml(sub.id)}" novalidate>
             <div class="field">
               <label for="ps-amount">Amount Paid (KSh)</label>
               <input id="ps-amount" name="amount" type="number" step="0.01" min="1" max="${remaining}" class="input" value="${escapeHtml(remaining)}" required />
@@ -546,7 +586,7 @@ function render() {
   } else if (state.modal.type === "product-editor") {
     const existing = state.modal.id ? state.adminCatalog.find((p) => p.id === state.modal.id) : null;
     const costSheet = existing ? state.adminBatches.find((b) => b.id === existing.id) : null;
-    modalRoot.innerHTML = renderProductEditorModalHtml(existing, costSheet);
+    modalRoot.innerHTML = renderProductEditorModalHtml(existing, costSheet, state.busy);
   } else {
     modalRoot.innerHTML = renderCustomActionModal(state.modal);
   }
@@ -556,7 +596,6 @@ function findProductById(id) {
   return (
     state.publicCatalog.find((p) => p.id === id) ||
     state.adminCatalog.find((p) => p.id === id) ||
-    BUNDLED_LIVE_CATALOG.find((p) => p.id === id) ||
     null
   );
 }
@@ -605,13 +644,22 @@ function readProductEditorFormValues(form) {
 async function runWithBusy(task) {
   if (state.busy) return;
   state.busy = true;
+  pendingRender = false;
   render();
+  let timeoutId = null;
   try {
-    await task();
+    const timeoutPromise = new Promise((_, reject) => {
+      timeoutId = setTimeout(() => {
+        reject(new Error("Request timed out. Please check your internet connection and try again."));
+      }, 25000);
+    });
+    await Promise.race([Promise.resolve().then(task), timeoutPromise]);
   } catch (err) {
     showError(err?.code || err?.message || "Something went wrong. Please try again.");
   } finally {
+    if (timeoutId !== null) clearTimeout(timeoutId);
     state.busy = false;
+    pendingRender = false;
     render();
   }
 }
@@ -788,12 +836,30 @@ document.addEventListener("click", async (e) => {
     return;
   }
   if (action === "sign-out") {
-    await runWithBusy(async () => {
-      await signOutCurrentUser();
-      state.route = "home";
-      state.modal = null;
-      showSuccess("Signed out.");
-    });
+    clearUnsubs(userUnsubs);
+    clearUnsubs(adminUnsubs);
+    activeAdminKey = "";
+    state.busy = false;
+    pendingRender = false;
+    state.user = null;
+    state.userAccount = null;
+    state.adminDoc = null;
+    state.staffDoc = null;
+    state.adminAccess = null;
+    state.buyerProfile = null;
+    state.buyerOrders = [];
+    state.buyerNotifications = [];
+    state.buyerComplaints = [];
+    state.farmerProfile = null;
+    state.farmerSubmissions = [];
+    state.platformConfig = null;
+    state.integrationConfigs = {};
+    state.favorites = new Set();
+    state.route = "home";
+    state.modal = null;
+    render();
+    await signOutCurrentUser().catch(() => {});
+    showSuccess("Signed out.");
     return;
   }
   if (action === "set-buyer-tab") {
@@ -814,7 +880,10 @@ document.addEventListener("click", async (e) => {
     return;
   }
   if (action === "set-admin-tab") {
-    state.adminTab = el.dataset.tab || "overview";
+    const requested = el.dataset.tab || "overview";
+    const allowed = getAllowedAdminTabs(state.adminAccess);
+    if (!allowed.includes(requested)) return;
+    state.adminTab = requested;
     window.scrollTo({ top: 0, behavior: "smooth" });
     render();
     return;
@@ -884,12 +953,12 @@ document.addEventListener("click", async (e) => {
     render();
     return;
   }
-  if (action === "sync-starter-data") {
+  if (action === "toggle-live-mode") {
+    if (!state.adminAccess?.isSuperAdmin) return;
+    const nextLive = el.dataset.next === "true";
     await runWithBusy(async () => {
-      const res = await syncStarterCatalogAndDirectory(state.user);
-      showSuccess(
-        `Synced: ${res.productsAdded} products, ${res.farmersAdded} farmers, ${res.buyersAdded} buyers added.`
-      );
+      await setLiveMode(state.user, nextLive);
+      showSuccess(nextLive ? "Platform switched to LIVE MODE." : "Platform switched to Preview Mode.");
     });
     return;
   }
@@ -1259,7 +1328,63 @@ document.addEventListener("submit", async (e) => {
       await updateSupportTicket(form.dataset.id, fd.get("status"), fd.get("note"));
       showSuccess("Support ticket updated.");
     });
+    return;
   }
+
+  if (form.id === "vault-endpoint-form") {
+    if (!state.adminAccess?.isSuperAdmin) return;
+    const fd = new FormData(form);
+    await runWithBusy(async () => {
+      const saved = await saveVaultEndpointUrl(state.user, fd.get("vaultEndpointUrl"));
+      showSuccess(saved ? "Backend vault HTTPS URL saved." : "Backend vault URL cleared.");
+    });
+    return;
+  }
+
+  if (form.dataset.action === "integration-config-form") {
+    if (!state.adminAccess?.isSuperAdmin) return;
+    const spec = BACKEND_INTEGRATIONS.find((x) => x.id === form.dataset.id);
+    if (!spec) return;
+    const fd = new FormData(form);
+    const environment = String(fd.get("environment") || "SANDBOX");
+    const provider = String(fd.get("provider") || spec.defaultProvider);
+    const enabled = Boolean(form.querySelector('input[name="enabled"]')?.checked);
+    const metaRef = String(fd.get("metaRef") || "").trim();
+    const secrets = {};
+    for (const f of spec.secretFields) {
+      const raw = String(fd.get(`secret:${f.envKey}`) || "").trim();
+      if (raw) secrets[f.envKey] = raw;
+    }
+    // Immediately wipe all password input DOM values before awaiting network calls
+    form.querySelectorAll('input[type="password"]').forEach((inp) => {
+      inp.value = "";
+    });
+    await runWithBusy(async () => {
+      const res = await saveIntegrationConfigAndPushSecrets({
+        user: state.user,
+        vaultEndpointUrl: state.platformConfig?.vaultEndpointUrl || "",
+        integration: spec,
+        environment,
+        provider,
+        enabled,
+        metadata: metaRef ? { reference: metaRef } : {},
+        secrets,
+      });
+      showSuccess(res.message);
+    });
+    return;
+  }
+});
+
+// Flush deferred background snapshot renders once user leaves form fields
+document.addEventListener("focusout", () => {
+  if (focusFlushTimer) clearTimeout(focusFlushTimer);
+  focusFlushTimer = setTimeout(() => {
+    if (pendingRender && !isFormInputFocused()) {
+      pendingRender = false;
+      render();
+    }
+  }, 120);
 });
 
 // Automatically refresh email verification status when returning to Safari
@@ -1281,24 +1406,18 @@ document.addEventListener("visibilitychange", async () => {
 subscribePublicCatalog((items, err) => {
   if (err) {
     state.catalogLoadedFromServer = true;
-    render();
+    scheduleBackgroundRender();
     return;
   }
   state.catalogLoadedFromServer = true;
-  if (items.length > 0) {
-    state.serverHasAnyCatalog = true;
-    state.publicCatalog = items;
-  } else if (state.serverHasAnyCatalog) {
-    state.publicCatalog = [];
-  } else {
-    state.publicCatalog = [...BUNDLED_LIVE_CATALOG];
-  }
-  render();
+  state.serverHasAnyCatalog = items.length > 0;
+  state.publicCatalog = items;
+  scheduleBackgroundRender();
 });
 
 subscribePaymentConfig((cfg) => {
   state.paymentConfig = cfg;
-  if (state.modal?.type === "cart") render();
+  if (state.modal?.type === "cart") scheduleBackgroundRender();
 });
 
 getRedirectResult(auth)

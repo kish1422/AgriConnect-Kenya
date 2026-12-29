@@ -109,6 +109,7 @@ export function renderAdminOverviewTab(state, allowedTabs) {
     canOpen("disputes") && { tab: "disputes", title: "Disputes", sub: `${a.openDisputes} open` },
     canOpen("support") && { tab: "support", title: "Support", sub: `${a.openTickets} open` },
     canOpen("staff") && { tab: "staff", title: "Staff & Duties", sub: `${a.staffCount} staff assigned` },
+    canOpen("platform") && { tab: "platform", title: "Go-Live & API Keys", sub: "Mode & backend vault" },
   ].filter(Boolean);
 
   return `
@@ -308,7 +309,7 @@ export function renderAdminStaffTab(state) {
 
   return `
     <div class="stack">
-      <form id="staff-assign-form" class="card">
+      <form id="staff-assign-form" class="card" novalidate>
         <h3>Appoint or Update Staff Member</h3>
         <p class="muted small">Assign duty-locked access to any signed-in user. Staff only see the tabs you tick below.</p>
         ${
@@ -391,7 +392,7 @@ export function renderAdminSupportTab(state) {
                   <span class="badge ${t.status === "RESOLVED" ? "badge-green" : "badge-amber"}">${escapeHtml(t.status)}</span>
                 </div>
                 <p class="small muted">${escapeHtml(t.message || "")}</p>
-                <form class="row-wrap" data-action="update-ticket-form" data-id="${escapeHtml(t.id)}">
+                <form class="row-wrap" data-action="update-ticket-form" data-id="${escapeHtml(t.id)}" novalidate>
                   <select name="status" class="select" style="flex: 1; min-width: 150px;">
                     ${["OPEN", "IN_REVIEW", "ESCALATED_TO_OFFICER", "RESOLVED"]
                       .map((st) => `<option value="${st}" ${st === t.status ? "selected" : ""}>${st}</option>`)

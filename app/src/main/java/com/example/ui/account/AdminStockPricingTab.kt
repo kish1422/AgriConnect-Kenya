@@ -89,7 +89,6 @@ fun AdminStockPricingContent(
     isSuperAdmin: Boolean = false,
     defaultTargetMarginPercent: Double,
     isBusy: Boolean,
-    onSyncStarterData: () -> Unit = {},
     onSaveManagedProduct: (
         existingListingId: String?,
         name: String,
@@ -312,7 +311,6 @@ fun AdminStockPricingContent(
             defaultTargetMarginPercent = defaultTargetMarginPercent,
             isSuperAdmin = isSuperAdmin,
             isBusy = isBusy,
-            onSyncStarterData = onSyncStarterData,
             onSaveProduct = onSaveManagedProduct,
             onDeleteProduct = onDeleteManagedProduct,
         )

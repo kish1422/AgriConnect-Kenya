@@ -34,7 +34,6 @@ import com.example.R
 import com.example.data.auth.authStateFlow
 import com.example.data.auth.signOutUser
 import com.example.data.firestore.AccountRepository
-import com.example.data.firestore.AdminSeedRepository
 import com.example.data.firestore.FarmerApprovalStatus
 import com.example.data.firestore.OrderRepository
 import com.example.data.firestore.PaymentRepository
@@ -167,7 +166,6 @@ private fun AuthenticatedAccountPortal(
                     supportRepository = SupportRepository(db),
                     staffRepository = StaffRepository(db),
                     platformConfigRepository = PlatformConfigRepository(db),
-                    adminSeedRepository = AdminSeedRepository(db),
                     currentUserId = currentUserId,
                 )
             }
@@ -343,7 +341,6 @@ private fun AuthenticatedAccountPortal(
                             )
                         },
                         catalogProducts = state.catalogProducts,
-                        onSyncStarterData = accountViewModel::syncStarterCatalogAndDirectory,
                         onSaveManagedProduct = accountViewModel::saveManagedProduct,
                         onDeleteManagedProduct = accountViewModel::deleteManagedProduct,
                         onBackHome = onBackHome,

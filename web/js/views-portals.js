@@ -18,6 +18,7 @@ import {
   renderAdminStaffTab,
   renderAdminSupportTab,
 } from "./views-admin-overview.js";
+import { renderAdminPlatformTab } from "./views-admin-platform.js";
 
 function statusBadgeClass(status) {
   const s = String(status || "").toUpperCase();
@@ -69,7 +70,7 @@ export function renderBuyerPortal(state) {
     const bType = profile?.buyerType || "INDIVIDUAL";
     const county = profile?.county || "Nairobi";
     body = `
-      <form id="buyer-profile-form" class="card">
+      <form id="buyer-profile-form" class="card" novalidate>
         <h3>Buyer Profile</h3>
         <div class="form-grid">
           <div class="field">
@@ -135,7 +136,7 @@ export function renderBuyerPortal(state) {
       .join("");
     body = `
       <div class="stack">
-        <form id="buyer-complaint-form" class="card">
+        <form id="buyer-complaint-form" class="card" novalidate>
           <h3>Report an Order Issue</h3>
           ${
             orders.length
@@ -224,12 +225,15 @@ export function renderBuyerPortal(state) {
 
   return `
     <div class="stack">
-      <div class="row-between">
+      <div class="row-between" style="flex-wrap: wrap;">
         <div>
           <h2>Buyer Portal</h2>
           <p class="muted small">${escapeHtml(state.user?.email || "")}</p>
         </div>
-        <button type="button" class="btn btn-outline btn-sm" data-action="sign-out">Sign Out</button>
+        <div class="row-wrap">
+          <button type="button" class="btn btn-outline btn-sm" data-nav="home">&larr; Home</button>
+          <button type="button" class="btn btn-outline btn-sm" data-action="sign-out">Sign Out</button>
+        </div>
       </div>
       <div class="tabs">
         <button type="button" class="tab-btn ${tab === "orders" ? "is-active" : ""}" data-action="set-buyer-tab" data-tab="orders">Orders (${orders.length})</button>
@@ -267,7 +271,7 @@ export function renderFarmerPortal(state) {
       const todayIso = new Date().toISOString().slice(0, 10);
       body = `
         <div class="stack">
-          <form id="farmer-produce-form" class="card">
+          <form id="farmer-produce-form" class="card" novalidate>
             <h3>Upload Harvest for Verification</h3>
             <p class="muted small">Our team verifies every upload and sets the approved market price before publishing to the product list.</p>
             <div class="form-grid">
@@ -337,52 +341,61 @@ export function renderFarmerPortal(state) {
       `;
     }
   } else {
+    const disabledAttr = isApproved ? "disabled" : "";
     body = `
-      <form id="farmer-profile-form" class="card">
+      <form id="farmer-profile-form" class="card" novalidate>
         <div class="row-between">
           <h3>Farmer Profile</h3>
           <span class="badge ${statusBadgeClass(vStatus)}">${escapeHtml(vStatus)}</span>
         </div>
+        ${isApproved ? `<div class="card-subtle small success-text">Your farmer account is verified and approved. Go to <strong>My Produce</strong> to submit harvests.</div>` : ""}
         ${profile?.rejectionReason ? `<div class="card-subtle small danger-text">Review note: ${escapeHtml(profile.rejectionReason)}</div>` : ""}
         <div class="form-grid">
           <div class="field">
             <label for="f-name">Full Name</label>
-            <input id="f-name" name="fullName" class="input" value="${escapeHtml(profile?.fullName || state.user?.displayName || "")}" required />
+            <input id="f-name" name="fullName" class="input" value="${escapeHtml(profile?.fullName || state.user?.displayName || "")}" ${disabledAttr} required />
           </div>
           <div class="field">
             <label for="f-phone">Kenyan Phone</label>
-            <input id="f-phone" name="phone" class="input" type="tel" placeholder="0712 345 678" value="${escapeHtml(profile?.phoneE164 || "")}" required />
+            <input id="f-phone" name="phone" class="input" type="tel" placeholder="0712 345 678" value="${escapeHtml(profile?.phoneE164 || "")}" ${disabledAttr} required />
           </div>
           <div class="field">
             <label for="f-farm">Farm Name</label>
-            <input id="f-farm" name="farmName" class="input" value="${escapeHtml(profile?.farmName || "")}" required />
+            <input id="f-farm" name="farmName" class="input" value="${escapeHtml(profile?.farmName || "")}" ${disabledAttr} required />
           </div>
           <div class="field">
             <label for="f-county">County</label>
-            <select id="f-county" name="county" class="select">${countyOptionsHtml(profile?.county || "Kiambu")}</select>
+            <select id="f-county" name="county" class="select" ${disabledAttr}>${countyOptionsHtml(profile?.county || "Kiambu")}</select>
           </div>
           <div class="field">
             <label for="f-acres">Farm Size (Acres)</label>
-            <input id="f-acres" name="farmSizeAcres" type="number" step="0.1" min="0.1" class="input" value="${escapeHtml(profile?.farmSizeAcres || "")}" required />
+            <input id="f-acres" name="farmSizeAcres" type="number" step="0.1" min="0.1" class="input" value="${escapeHtml(profile?.farmSizeAcres || "")}" ${disabledAttr} required />
           </div>
           <div class="field">
             <label for="f-produce">Main Produce</label>
-            <input id="f-produce" name="primaryProduce" class="input" placeholder="e.g. Tomatoes, Avocados" value="${escapeHtml(profile?.primaryProduce || "")}" required />
+            <input id="f-produce" name="primaryProduce" class="input" placeholder="e.g. Tomatoes, Avocados" value="${escapeHtml(profile?.primaryProduce || "")}" ${disabledAttr} required />
           </div>
         </div>
-        <button type="submit" class="btn btn-primary" ${state.busy ? "disabled" : ""}>Save &amp; Submit for Verification</button>
+        ${
+          isApproved
+            ? `<button type="button" class="btn btn-primary" data-action="set-farmer-tab" data-tab="produce">Go to My Produce</button>`
+            : `<button type="submit" class="btn btn-primary" ${state.busy ? "disabled" : ""}>Save &amp; Submit for Verification</button>`
+        }
       </form>
     `;
   }
 
   return `
     <div class="stack">
-      <div class="row-between">
+      <div class="row-between" style="flex-wrap: wrap;">
         <div>
           <h2>Farmer Portal</h2>
           <p class="muted small">${escapeHtml(state.user?.email || "")}</p>
         </div>
-        <button type="button" class="btn btn-outline btn-sm" data-action="sign-out">Sign Out</button>
+        <div class="row-wrap">
+          <button type="button" class="btn btn-outline btn-sm" data-nav="home">&larr; Home</button>
+          <button type="button" class="btn btn-outline btn-sm" data-action="sign-out">Sign Out</button>
+        </div>
       </div>
       <div class="tabs">
         <button type="button" class="tab-btn ${tab === "profile" ? "is-active" : ""}" data-action="set-farmer-tab" data-tab="profile">Profile</button>
@@ -398,7 +411,7 @@ export function renderFarmerPortal(state) {
 export function getAllowedAdminTabs(access) {
   if (!access) return [];
   if (access.isSuperAdmin) {
-    return ["overview", "analytics", "products", "farmers", "buyers", "submissions", "orders", "disputes", "support", "staff"];
+    return ["overview", "analytics", "products", "farmers", "buyers", "submissions", "orders", "disputes", "support", "staff", "platform"];
   }
   const duties = new Set(access.duties || []);
   const tabs = ["overview"];
@@ -436,21 +449,8 @@ export function renderAdminPortal(state) {
     disputes: `Disputes (${state.adminComplaints.length})`,
     support: `Support (${(state.adminTickets || []).length})`,
     staff: `Staff (${(state.adminStaff || []).length})`,
+    ...(isCeo ? { platform: "Go-Live & API Keys" } : {}),
   };
-
-  const syncBarHtml = isCeo
-    ? `
-      <div class="card-subtle row-between" style="flex-wrap: wrap;">
-        <div>
-          <p class="bold small">CEO Quick Sync</p>
-          <p class="muted small">Seeds missing live catalog products (12) and starter accounts (5 farmers, 11 buyers) with zero passwords.</p>
-        </div>
-        <button type="button" class="btn btn-gold btn-sm" data-action="sync-starter-data" ${state.busy ? "disabled" : ""}>
-          Sync 12 Products &amp; 16 Accounts
-        </button>
-      </div>
-    `
-    : "";
 
   let body = "";
 
@@ -462,6 +462,8 @@ export function renderAdminPortal(state) {
     body = renderAdminStaffTab(state);
   } else if (tab === "support") {
     body = renderAdminSupportTab(state);
+  } else if (tab === "platform" && isCeo) {
+    body = renderAdminPlatformTab(state);
   } else if (tab === "products") {
     const batchMap = new Map(state.adminBatches.map((b) => [b.id, b]));
     const rows = state.adminCatalog
@@ -498,8 +500,7 @@ export function renderAdminPortal(state) {
           <h3>Catalog &amp; Pricing Manager</h3>
           <button type="button" class="btn btn-primary btn-sm" data-action="open-product-editor" data-id="">+ Add Product</button>
         </div>
-        ${state.adminCatalog.length === 0 ? syncBarHtml : ""}
-        ${rows || `<div class="card"><p class="muted">No products in catalog yet. Add a product or tap Sync above.</p></div>`}
+        ${rows || `<div class="card"><p class="muted">No products in catalog yet. Tap Add Product to list your first verified item.</p></div>`}
       </div>
     `;
   } else if (tab === "farmers") {
@@ -515,7 +516,6 @@ export function renderAdminPortal(state) {
             )
             .join("")}
         </div>
-        ${state.adminFarmers.length === 0 ? syncBarHtml : ""}
         ${
           list.length
             ? list
@@ -546,7 +546,6 @@ export function renderAdminPortal(state) {
   } else if (tab === "buyers") {
     body = `
       <div class="stack">
-        ${state.adminBuyers.length === 0 ? syncBarHtml : ""}
         ${
           state.adminBuyers.length
             ? state.adminBuyers
@@ -620,7 +619,7 @@ export function renderAdminPortal(state) {
                     </div>
                     <span class="badge ${statusBadgeClass(o.status)}">${escapeHtml(orderStatusLabel(o.status))}</span>
                   </div>
-                  <form class="row-wrap" data-action="update-order-form" data-id="${escapeHtml(o.id)}">
+                  <form class="row-wrap" data-action="update-order-form" data-id="${escapeHtml(o.id)}" novalidate>
                     <select name="status" class="select" style="flex: 1; min-width: 170px;">
                       ${ORDER_STATUSES.map((st) => `<option value="${escapeHtml(st.id)}" ${st.id === o.status ? "selected" : ""}>${escapeHtml(st.label)}</option>`).join("")}
                     </select>
@@ -649,7 +648,7 @@ export function renderAdminPortal(state) {
                     <span class="badge ${statusBadgeClass(c.status)}">${escapeHtml(c.status)}</span>
                   </div>
                   <p class="muted small">${escapeHtml(c.description)}</p>
-                  <form class="row-wrap" data-action="resolve-dispute-form" data-id="${escapeHtml(c.id)}">
+                  <form class="row-wrap" data-action="resolve-dispute-form" data-id="${escapeHtml(c.id)}" novalidate>
                     <select name="status" class="select" style="flex: 1; min-width: 150px;">
                       ${["OPEN", "IN_REVIEW", "RESOLVED", "CLOSED"]
                         .map((st) => `<option value="${st}" ${st === c.status ? "selected" : ""}>${st}</option>`)
@@ -675,7 +674,10 @@ export function renderAdminPortal(state) {
           <h2>${isCeo ? "CEO Admin Console" : "Staff Operations Console"}</h2>
           <p class="muted small">${escapeHtml(state.user?.email || "")} · ${isCeo ? "Full Access" : `${(access?.duties || []).length} duty module(s)`}</p>
         </div>
-        <button type="button" class="btn btn-outline btn-sm" data-action="sign-out">Sign Out</button>
+        <div class="row-wrap">
+          <button type="button" class="btn btn-outline btn-sm" data-nav="home">&larr; Home</button>
+          <button type="button" class="btn btn-outline btn-sm" data-action="sign-out">Sign Out</button>
+        </div>
       </div>
 
       <div class="tabs">
@@ -699,8 +701,6 @@ export function renderAdminPortal(state) {
       `
           : ""
       }
-
-      ${isCeo && (tab === "overview" || state.adminCatalog.length > 0) ? syncBarHtml : ""}
 
       ${body}
     </div>
@@ -752,7 +752,7 @@ export function buildPricingPreviewInnerHtml(values) {
   `;
 }
 
-export function renderProductEditorModalHtml(product, costSheet) {
+export function renderProductEditorModalHtml(product, costSheet, isBusy = false) {
   const isEdit = Boolean(product);
   const contribs = Array.isArray(costSheet?.contributions) ? costSheet.contributions : [];
   const defaultBuyCost = contribs[0]?.unitPriceKsh ?? (product ? Math.round(Number(product.approvedPriceKsh || 0) * 0.72) : 0);
@@ -799,7 +799,7 @@ export function renderProductEditorModalHtml(product, costSheet) {
           <button type="button" class="modal-close" data-action="close-modal" aria-label="Close">×</button>
         </div>
 
-        <form id="product-editor-form" class="stack" data-existing-id="${escapeHtml(product?.id || "")}">
+        <form id="product-editor-form" class="stack" data-existing-id="${escapeHtml(product?.id || "")}" novalidate>
           <div class="form-grid">
             <div class="field">
               <label for="pe-name">Product Name</label>
@@ -891,8 +891,8 @@ export function renderProductEditorModalHtml(product, costSheet) {
 
           <div class="row">
             <button type="button" class="btn btn-outline" data-action="close-modal" style="flex: 1;">Cancel</button>
-            <button type="submit" class="btn btn-primary" style="flex: 2;" ${state.busy ? "disabled" : ""}>
-              ${state.busy ? "Saving…" : isEdit ? "Save Changes" : "Publish Product"}
+            <button type="submit" class="btn btn-primary" style="flex: 2;" ${isBusy ? "disabled" : ""}>
+              ${isBusy ? "Saving…" : isEdit ? "Save Changes" : "Publish Product"}
             </button>
           </div>
         </form>

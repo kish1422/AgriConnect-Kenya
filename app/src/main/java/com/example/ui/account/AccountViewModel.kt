@@ -13,7 +13,6 @@ import com.example.data.firestore.AdminAuditLogDoc
 import com.example.data.firestore.AdminBatchDoc
 import com.example.data.firestore.AdminEmailQueueDoc
 import com.example.data.firestore.AdminReportSettingsDoc
-import com.example.data.firestore.AdminSeedRepository
 import com.example.data.firestore.AdminReportSnapshotDoc
 import com.example.data.firestore.BatchContributionDoc
 import com.example.data.firestore.BuyerComplaintDoc
@@ -148,7 +147,6 @@ class AccountViewModel(
     private val supportRepository: SupportRepository,
     private val staffRepository: StaffRepository,
     private val platformConfigRepository: PlatformConfigRepository,
-    private val adminSeedRepository: AdminSeedRepository? = null,
     private val reportAiExplainer: ReportAiExplainer = ReportAiExplainer(),
     val currentUserId: String,
 ) : ViewModel() {
@@ -492,35 +490,38 @@ class AccountViewModel(
         viewModelScope.launch {
             _isBusy.value = true
             _feedback.value = null
-            val result = repository.saveFarmerProfile(
-                existing = existing,
-                fullName = fullName,
-                phoneInput = phoneInput,
-                county = county,
-                farmName = farmName,
-                farmSizeAcres = farmSize,
-                primaryProduce = primaryProduce,
-                idDocumentRef = idDocumentRef,
-                farmPhotoRef = farmPhotoRef,
-                idDocumentStatus = idStatus,
-                farmPhotoStatus = farmStatus,
-                phoneVerifiedFromAuth = phoneVerifiedFromAuth,
-            )
-            _isBusy.value = false
-            _feedback.value = result.fold(
-                onSuccess = {
-                    AccountActionFeedback(
-                        "Application saved as Pending Review. An admin will verify your details.",
-                        isError = false,
-                    )
-                },
-                onFailure = { err ->
-                    AccountActionFeedback(
-                        err.message ?: "Could not save farmer application.",
-                        isError = true,
-                    )
-                },
-            )
+            try {
+                val result = repository.saveFarmerProfile(
+                    existing = existing,
+                    fullName = fullName,
+                    phoneInput = phoneInput,
+                    county = county,
+                    farmName = farmName,
+                    farmSizeAcres = farmSize,
+                    primaryProduce = primaryProduce,
+                    idDocumentRef = idDocumentRef,
+                    farmPhotoRef = farmPhotoRef,
+                    idDocumentStatus = idStatus,
+                    farmPhotoStatus = farmStatus,
+                    phoneVerifiedFromAuth = phoneVerifiedFromAuth,
+                )
+                _feedback.value = result.fold(
+                    onSuccess = {
+                        AccountActionFeedback(
+                            "Application saved as Pending Review. An admin will verify your details.",
+                            isError = false,
+                        )
+                    },
+                    onFailure = { err ->
+                        AccountActionFeedback(
+                            err.message ?: "Could not save farmer application.",
+                            isError = true,
+                        )
+                    },
+                )
+            } finally {
+                _isBusy.value = false
+            }
         }
     }
 
@@ -535,26 +536,29 @@ class AccountViewModel(
         viewModelScope.launch {
             _isBusy.value = true
             _feedback.value = null
-            val result = repository.saveBuyerProfile(
-                existing = existing,
-                fullName = fullName,
-                organizationName = organizationName,
-                buyerType = buyerType,
-                phoneInput = phoneInput,
-                county = county,
-            )
-            _isBusy.value = false
-            _feedback.value = result.fold(
-                onSuccess = {
-                    AccountActionFeedback("Buyer profile saved securely.", isError = false)
-                },
-                onFailure = { err ->
-                    AccountActionFeedback(
-                        err.message ?: "Could not save buyer profile.",
-                        isError = true,
-                    )
-                },
-            )
+            try {
+                val result = repository.saveBuyerProfile(
+                    existing = existing,
+                    fullName = fullName,
+                    organizationName = organizationName,
+                    buyerType = buyerType,
+                    phoneInput = phoneInput,
+                    county = county,
+                )
+                _feedback.value = result.fold(
+                    onSuccess = {
+                        AccountActionFeedback("Buyer profile saved securely.", isError = false)
+                    },
+                    onFailure = { err ->
+                        AccountActionFeedback(
+                            err.message ?: "Could not save buyer profile.",
+                            isError = true,
+                        )
+                    },
+                )
+            } finally {
+                _isBusy.value = false
+            }
         }
     }
 
@@ -1444,48 +1448,51 @@ class AccountViewModel(
         viewModelScope.launch {
             _isBusy.value = true
             _feedback.value = null
-            val res = tradeRepository.upsertManagedProduct(
-                existingListingId = existingListingId,
-                name = name,
-                category = category,
-                grade = grade,
-                unit = unit,
-                stockQuantity = stockQuantity,
-                buyingUnitCostKsh = buyingUnitCostKsh,
-                expenses = expenses,
-                spoilagePercent = spoilagePercent,
-                targetMarginPercent = targetMarginPercent,
-                finalSellingPriceKsh = finalSellingPriceKsh,
-                shortDescription = shortDescription,
-                active = active,
-            )
-            _isBusy.value = false
-            res.fold(
-                onSuccess = { savedId ->
-                    onSuccess()
-                    viewModelScope.launch {
-                        reportRepository.logAuditEvent(
-                            actionType = if (existingListingId == null) "PRODUCT_ADDED" else "PRODUCT_EDITED",
-                            targetId = savedId,
-                            summary = "${if (existingListingId == null) "Added" else "Updated"} $name at KSh $finalSellingPriceKsh/$unit (${if (active) "LIVE" else "PAUSED"}).",
+            try {
+                val res = tradeRepository.upsertManagedProduct(
+                    existingListingId = existingListingId,
+                    name = name,
+                    category = category,
+                    grade = grade,
+                    unit = unit,
+                    stockQuantity = stockQuantity,
+                    buyingUnitCostKsh = buyingUnitCostKsh,
+                    expenses = expenses,
+                    spoilagePercent = spoilagePercent,
+                    targetMarginPercent = targetMarginPercent,
+                    finalSellingPriceKsh = finalSellingPriceKsh,
+                    shortDescription = shortDescription,
+                    active = active,
+                )
+                res.fold(
+                    onSuccess = { savedId ->
+                        onSuccess()
+                        viewModelScope.launch {
+                            reportRepository.logAuditEvent(
+                                actionType = if (existingListingId == null) "PRODUCT_ADDED" else "PRODUCT_EDITED",
+                                targetId = savedId,
+                                summary = "${if (existingListingId == null) "Added" else "Updated"} $name at KSh $finalSellingPriceKsh/$unit (${if (active) "LIVE" else "PAUSED"}).",
+                            )
+                        }
+                        _feedback.value = AccountActionFeedback(
+                            message = if (existingListingId == null) {
+                                "$name added and saved with expenses & pricing."
+                            } else {
+                                "$name updated successfully."
+                            },
+                            isError = false,
                         )
-                    }
-                    _feedback.value = AccountActionFeedback(
-                        message = if (existingListingId == null) {
-                            "$name added and saved with expenses & pricing."
-                        } else {
-                            "$name updated successfully."
-                        },
-                        isError = false,
-                    )
-                },
-                onFailure = { err ->
-                    _feedback.value = AccountActionFeedback(
-                        message = err.message ?: "Could not save product.",
-                        isError = true,
-                    )
-                },
-            )
+                    },
+                    onFailure = { err ->
+                        _feedback.value = AccountActionFeedback(
+                            message = err.message ?: "Could not save product.",
+                            isError = true,
+                        )
+                    },
+                )
+            } finally {
+                _isBusy.value = false
+            }
         }
     }
 
@@ -1493,68 +1500,32 @@ class AccountViewModel(
         viewModelScope.launch {
             _isBusy.value = true
             _feedback.value = null
-            val res = tradeRepository.deleteManagedProduct(listingId)
-            _isBusy.value = false
-            res.fold(
-                onSuccess = {
-                    viewModelScope.launch {
-                        reportRepository.logAuditEvent(
-                            actionType = "PRODUCT_DELETED",
-                            targetId = listingId,
-                            summary = "Deleted catalog product $name.",
+            try {
+                val res = tradeRepository.deleteManagedProduct(listingId)
+                res.fold(
+                    onSuccess = {
+                        viewModelScope.launch {
+                            reportRepository.logAuditEvent(
+                                actionType = "PRODUCT_DELETED",
+                                targetId = listingId,
+                                summary = "Deleted catalog product $name.",
+                            )
+                        }
+                        _feedback.value = AccountActionFeedback(
+                            message = "$name deleted from product list.",
+                            isError = false,
                         )
-                    }
-                    _feedback.value = AccountActionFeedback(
-                        message = "$name deleted from product list.",
-                        isError = false,
-                    )
-                },
-                onFailure = { err ->
-                    _feedback.value = AccountActionFeedback(
-                        message = err.message ?: "Could not delete product.",
-                        isError = true,
-                    )
-                },
-            )
-        }
-    }
-
-    fun syncStarterCatalogAndDirectory() {
-        val seedRepo = adminSeedRepository
-        if (seedRepo == null) {
-            _feedback.value = AccountActionFeedback("Sync service is unavailable.", isError = true)
-            return
-        }
-        viewModelScope.launch {
-            _isBusy.value = true
-            _feedback.value = null
-            val res = seedRepo.syncStarterCatalogAndDirectory()
-            _isBusy.value = false
-            res.fold(
-                onSuccess = { summary ->
-                    viewModelScope.launch {
-                        reportRepository.logAuditEvent(
-                            actionType = "STARTER_SYNC",
-                            targetId = "catalog_and_directory",
-                            summary = "Synced ${summary.productsAdded} products, ${summary.farmersAdded} farmers, ${summary.buyersAdded} buyers.",
+                    },
+                    onFailure = { err ->
+                        _feedback.value = AccountActionFeedback(
+                            message = err.message ?: "Could not delete product.",
+                            isError = true,
                         )
-                    }
-                    _feedback.value = AccountActionFeedback(
-                        message = if (summary.productsAdded == 0 && summary.farmersAdded == 0 && summary.buyersAdded == 0) {
-                            "All 12 live products and 16 directory accounts are already synced."
-                        } else {
-                            "Synced ${summary.productsAdded} product(s), ${summary.farmersAdded} farmer(s), and ${summary.buyersAdded} buyer(s)."
-                        },
-                        isError = false,
-                    )
-                },
-                onFailure = { err ->
-                    _feedback.value = AccountActionFeedback(
-                        message = err.message ?: "Could not sync starter catalog and directory.",
-                        isError = true,
-                    )
-                },
-            )
+                    },
+                )
+            } finally {
+                _isBusy.value = false
+            }
         }
     }
 

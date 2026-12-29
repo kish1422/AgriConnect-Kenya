@@ -129,29 +129,29 @@ fun FarmerPortalScreen(
     val context = LocalContext.current
     var selectedTab by remember { mutableIntStateOf(if (existingProfile?.approvalStatus == FarmerApprovalStatus.APPROVED) 1 else 0) }
 
-    var fullName by remember(existingProfile?.fullName, defaultDisplayName) {
+    var fullName by remember(existingProfile?.userId, defaultDisplayName) {
         mutableStateOf(existingProfile?.fullName?.ifBlank { defaultDisplayName } ?: defaultDisplayName)
     }
-    var phoneInput by remember(existingProfile?.phoneE164) {
+    var phoneInput by remember(existingProfile?.userId) {
         mutableStateOf(existingProfile?.phoneE164 ?: "")
     }
     var smsCode by remember { mutableStateOf("") }
-    var county by remember(existingProfile?.county) {
+    var county by remember(existingProfile?.userId) {
         mutableStateOf(existingProfile?.county?.ifBlank { KenyaFormatters.kenyanCounties.first() } ?: "Kiambu")
     }
-    var farmName by remember(existingProfile?.farmName) {
+    var farmName by remember(existingProfile?.userId) {
         mutableStateOf(existingProfile?.farmName ?: "")
     }
-    var farmSize by remember(existingProfile?.farmSizeAcres) {
+    var farmSize by remember(existingProfile?.userId) {
         mutableStateOf(existingProfile?.farmSizeAcres?.takeIf { it > 0.0 }?.toString() ?: "")
     }
-    var primaryProduce by remember(existingProfile?.primaryProduce) {
+    var primaryProduce by remember(existingProfile?.userId) {
         mutableStateOf(existingProfile?.primaryProduce ?: "")
     }
-    var idDocRef by remember(existingProfile?.idDocumentRef) {
+    var idDocRef by remember(existingProfile?.userId) {
         mutableStateOf(existingProfile?.idDocumentRef)
     }
-    var farmPhotoRef by remember(existingProfile?.farmPhotoRef) {
+    var farmPhotoRef by remember(existingProfile?.userId) {
         mutableStateOf(existingProfile?.farmPhotoRef)
     }
 

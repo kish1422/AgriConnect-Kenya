@@ -140,7 +140,7 @@ fun AdminPaymentsContent(
                     Text("Company Payment Settings", style = MaterialTheme.typography.titleMedium)
                 }
                 HonestNoticeBox(
-                    text = "All buyer payments go strictly to AgriConnect's Paybill or Bank account. Daraja consumer keys/passkeys and KRA eTIMS secrets stay server-side only (see /server/daraja-functions/).",
+                    text = "All buyer payments go strictly to AgriConnect's Paybill or Bank account.",
                     isWarning = false,
                 )
                 Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {

@@ -108,20 +108,20 @@ fun BuyerPortalScreen(
 ) {
     var selectedTab by remember(initialTab) { mutableIntStateOf(initialTab) }
     val unreadAlerts = notifications.count { !it.read }
-    var fullName by remember(existingProfile?.fullName, defaultDisplayName) {
+    var fullName by remember(existingProfile?.userId, defaultDisplayName) {
         mutableStateOf(existingProfile?.fullName?.ifBlank { defaultDisplayName } ?: defaultDisplayName)
     }
-    var organizationName by remember(existingProfile?.organizationName) {
+    var organizationName by remember(existingProfile?.userId) {
         mutableStateOf(existingProfile?.organizationName ?: "")
     }
-    var buyerType by remember(existingProfile?.buyerType) {
+    var buyerType by remember(existingProfile?.userId) {
         mutableStateOf(existingProfile?.parsedBuyerType ?: BuyerType.INDIVIDUAL)
     }
     var buyerMenuExpanded by remember { mutableStateOf(false) }
-    var phoneInput by remember(existingProfile?.phoneE164) {
+    var phoneInput by remember(existingProfile?.userId) {
         mutableStateOf(existingProfile?.phoneE164 ?: "")
     }
-    var county by remember(existingProfile?.county) {
+    var county by remember(existingProfile?.userId) {
         mutableStateOf(existingProfile?.county?.ifBlank { "Nairobi" } ?: "Nairobi")
     }
 

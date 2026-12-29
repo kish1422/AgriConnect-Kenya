@@ -182,6 +182,7 @@ class AccountRepository(
         return try {
             val user = auth.currentUser ?: error("Please sign in or create an account first.")
             val email = user.email?.trim().orEmpty()
+            require(email.isNotBlank()) { "Your account must include an email address to save your profile." }
             val normalizedPhone = KenyaFormatters.normalizeKenyanPhoneToE164(phoneInput)
                 ?: return Result.failure(IllegalArgumentException("Enter a valid Kenyan phone number (07XX, 01XX, or +254...)."))
             val cleanName = fullName.trim()
@@ -269,6 +270,7 @@ class AccountRepository(
         return try {
             val user = auth.currentUser ?: error("Please sign in or create an account first.")
             val email = user.email?.trim().orEmpty()
+            require(email.isNotBlank()) { "Your account must include an email address to save your profile." }
             val normalizedPhone = KenyaFormatters.normalizeKenyanPhoneToE164(phoneInput)
                 ?: return Result.failure(IllegalArgumentException("Enter a valid Kenyan phone number (07XX, 01XX, or +254...)."))
             val cleanName = fullName.trim()

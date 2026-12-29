@@ -19,7 +19,6 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.AutoAwesome
-import androidx.compose.material.icons.rounded.CloudSync
 import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.Inventory2
@@ -76,7 +75,6 @@ fun AdminCatalogManagerCard(
     defaultTargetMarginPercent: Double,
     isSuperAdmin: Boolean,
     isBusy: Boolean,
-    onSyncStarterData: () -> Unit,
     onSaveProduct: (
         existingListingId: String?,
         name: String,
@@ -142,39 +140,19 @@ fun AdminCatalogManagerCard(
                 }
             }
 
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            Button(
+                onClick = {
+                    editingProduct = null
+                    showEditorDialog = true
+                },
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(min = 48.dp)
+                    .testTag("admin_add_product_button"),
             ) {
-                Button(
-                    onClick = {
-                        editingProduct = null
-                        showEditorDialog = true
-                    },
-                    enabled = !isBusy,
-                    modifier = Modifier
-                        .weight(1f)
-                        .heightIn(min = 48.dp)
-                        .testTag("admin_add_product_button"),
-                ) {
-                    Icon(Icons.Rounded.Add, contentDescription = null, modifier = Modifier.size(18.dp))
-                    Spacer(Modifier.width(6.dp))
-                    Text("Add Product")
-                }
-                if (isSuperAdmin) {
-                    OutlinedButton(
-                        onClick = onSyncStarterData,
-                        enabled = !isBusy,
-                        modifier = Modifier
-                            .weight(1f)
-                            .heightIn(min = 48.dp)
-                            .testTag("admin_sync_directory_button"),
-                    ) {
-                        Icon(Icons.Rounded.CloudSync, contentDescription = null, modifier = Modifier.size(18.dp))
-                        Spacer(Modifier.width(6.dp))
-                        Text("Sync 12 & 16")
-                    }
-                }
+                Icon(Icons.Rounded.Add, contentDescription = null, modifier = Modifier.size(18.dp))
+                Spacer(Modifier.width(6.dp))
+                Text("Add Product")
             }
 
             if (products.isEmpty()) {
@@ -184,11 +162,7 @@ fun AdminCatalogManagerCard(
                     modifier = Modifier.fillMaxWidth(),
                 ) {
                     Text(
-                        text = if (isSuperAdmin) {
-                            "No products are in the live backend catalog yet. Tap \"Sync 12 & 16\" to publish all 12 products and 16 accounts (3 verified + 2 unverified farmers, 7 verified + 4 unverified buyers), or tap \"Add Product\"."
-                        } else {
-                            "No products are currently listed. Tap \"Add Product\" to create a verified listing with expenses and pricing."
-                        },
+                        text = "No products are currently listed. Tap \"Add Product\" to create a verified listing with expenses and pricing.",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         modifier = Modifier.padding(12.dp),
