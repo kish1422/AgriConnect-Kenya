@@ -4,7 +4,7 @@ import { getFirestore, FieldValue } from "firebase-admin/firestore";
 /**
  * Idempotent Firebase Admin seed script for AgriConnect Kenya.
  *
- * Creates in Firebase Auth + Firestore (`ai-studio-android-agriconn-6214abda-6214-491c-a87f-fc0dc6f7ca3e`):
+ * Creates in Firebase Auth + Firestore (`ai-studio-android-agriconn-6214abda-6742-491c-a87f-fc0dc6f7ca3e`):
  * - 3 Verified Farmers  (APPROVED, emailVerified: true, phoneVerified: true)
  * - 2 Unverified Farmers (PENDING, emailVerified: false, phoneVerified: false)
  * - 7 Verified Buyers   (emailVerified: true)
@@ -24,7 +24,7 @@ import { getFirestore, FieldValue } from "firebase-admin/firestore";
 const PROJECT_ID = process.env.GCLOUD_PROJECT || "gen-lang-client-0041460002";
 const DATABASE_ID =
   process.env.FIRESTORE_DATABASE_ID ||
-  "ai-studio-android-agriconn-6214abda-6214-491c-a87f-fc0dc6f7ca3e";
+  "ai-studio-android-agriconn-6214abda-6742-491c-a87f-fc0dc6f7ca3e";
 const PASSWORD_YEAR = process.env.SEED_PASSWORD_YEAR || "2026";
 const CEO_EMAIL = (process.env.CEO_EMAIL || "kish14@gmail.com").trim().toLowerCase();
 const CEO_PASSWORD = process.env.CEO_PASSWORD || "";

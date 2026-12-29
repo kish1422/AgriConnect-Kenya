@@ -121,6 +121,7 @@ fun FarmerPortalScreen(
         county: String,
         harvestDateIso: String,
         photoRefs: List<String>,
+        imageDataUrl: String?,
         onSuccessClear: () -> Unit,
     ) -> Unit,
     onBackHome: () -> Unit,

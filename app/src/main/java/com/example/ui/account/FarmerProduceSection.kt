@@ -49,21 +49,27 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
+import coil.compose.AsyncImage
 import com.example.R
 import com.example.data.firestore.FarmerPaymentStatus
 import com.example.data.firestore.FarmerSubmissionDoc
 import com.example.data.firestore.ProduceSubmissionStatus
 import com.example.domain.model.ProduceCategory
 import com.example.domain.model.ProduceGrade
+import com.example.domain.util.ImageCompressor
 import com.example.domain.util.KenyaFormatters
 import com.example.ui.theme.BelowCostBg
 import com.example.ui.theme.BelowCostRed
@@ -73,6 +79,7 @@ import com.example.ui.theme.DemoAmberText
 import com.example.ui.theme.FreshGreen
 import com.example.ui.theme.FreshGreenContainer
 import com.example.ui.theme.OnFreshGreenContainer
+import kotlinx.coroutines.launch
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -107,26 +114,32 @@ fun FarmerProduceSection(
         county: String,
         harvestDateIso: String,
         photoRefs: List<String>,
+        imageDataUrl: String?,
         onSuccessClear: () -> Unit,
     ) -> Unit,
 ) {
     val context = LocalContext.current
+    val scope = rememberCoroutineScope()
     val todayIso = remember {
         SimpleDateFormat("yyyy-MM-dd", Locale.US).format(Date())
     }
 
-    var productType by remember { mutableStateOf("") }
-    var category by remember { mutableStateOf(ProduceCategory.VEGETABLES) }
+    var productType by rememberSaveable { mutableStateOf("") }
+    var categoryName by rememberSaveable { mutableStateOf(ProduceCategory.VEGETABLES.name) }
+    val category = ProduceCategory.entries.firstOrNull { it.name == categoryName } ?: ProduceCategory.VEGETABLES
     var categoryExpanded by remember { mutableStateOf(false) }
-    var grade by remember { mutableStateOf(ProduceGrade.A) }
-    var unit by remember { mutableStateOf("kg") }
-    var quantity by remember { mutableStateOf("") }
-    var askingPrice by remember { mutableStateOf("") }
-    var county by remember(defaultCounty) {
+    var gradeName by rememberSaveable { mutableStateOf(ProduceGrade.A.name) }
+    val grade = ProduceGrade.entries.firstOrNull { it.name == gradeName } ?: ProduceGrade.A
+    var unit by rememberSaveable { mutableStateOf("kg") }
+    var quantity by rememberSaveable { mutableStateOf("") }
+    var askingPrice by rememberSaveable { mutableStateOf("") }
+    var county by rememberSaveable(defaultCounty) {
         mutableStateOf(defaultCounty.takeIf { it in KenyaFormatters.kenyanCounties } ?: "Kiambu")
     }
-    var harvestDate by remember { mutableStateOf(todayIso) }
+    var harvestDate by rememberSaveable { mutableStateOf(todayIso) }
     val selectedPhotos = remember { mutableStateListOf<String>() }
+    var compressedImageDataUrl by rememberSaveable { mutableStateOf<String?>(null) }
+    var isCompressingPhoto by remember { mutableStateOf(false) }
 
     // Zero-permission Android Photo Picker (multiple images)
     val producePhotoPicker = rememberLauncherForActivityResult(
@@ -136,6 +149,17 @@ fun FarmerProduceSection(
             if (selectedPhotos.size < 8) {
                 val name = resolvePickedImageName(context, uri)
                 if (name !in selectedPhotos) selectedPhotos.add(name)
+            }
+        }
+        val firstUri = uris.firstOrNull()
+        if (firstUri != null) {
+            scope.launch {
+                isCompressingPhoto = true
+                val compressed = ImageCompressor.compressUriToJpegDataUrl(context, firstUri)
+                isCompressingPhoto = false
+                if (compressed != null) {
+                    compressedImageDataUrl = compressed
+                }
             }
         }
     }
@@ -223,7 +247,7 @@ fun FarmerProduceSection(
                                 DropdownMenuItem(
                                     text = { Text(stringResource(cat.labelResId)) },
                                     onClick = {
-                                        category = cat
+                                        categoryName = cat.name
                                         categoryExpanded = false
                                     },
                                 )
@@ -245,7 +269,7 @@ fun FarmerProduceSection(
                         ProduceGrade.entries.forEach { entry ->
                             FilterChip(
                                 selected = grade == entry,
-                                onClick = { grade = entry },
+                                onClick = { gradeName = entry.name },
                                 label = { Text(stringResource(R.string.product_grade_format, entry.label)) },
                                 modifier = Modifier
                                     .heightIn(min = 48.dp)
@@ -312,17 +336,62 @@ fun FarmerProduceSection(
                                 PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
                             )
                         },
+                        enabled = !isBusy && !isCompressingPhoto,
                         modifier = Modifier
                             .fillMaxWidth()
                             .heightIn(min = 48.dp)
                             .testTag("produce_add_photo_button"),
                     ) {
-                        Icon(Icons.Rounded.AddPhotoAlternate, contentDescription = null, modifier = Modifier.size(18.dp))
-                        Spacer(Modifier.width(8.dp))
-                        Text(stringResource(R.string.action_add_produce_photo))
+                        if (isCompressingPhoto) {
+                            CircularProgressIndicator(strokeWidth = 2.dp, modifier = Modifier.size(18.dp))
+                            Spacer(Modifier.width(8.dp))
+                            Text("Optimizing photo...")
+                        } else {
+                            Icon(Icons.Rounded.AddPhotoAlternate, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Spacer(Modifier.width(8.dp))
+                            Text(stringResource(R.string.action_add_produce_photo))
+                        }
                     }
 
-                    if (selectedPhotos.isNotEmpty()) {
+                    val previewBytes = remember(compressedImageDataUrl) {
+                        ImageCompressor.decodeJpegDataUrl(compressedImageDataUrl)
+                    }
+                    if (previewBytes != null) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        ) {
+                            AsyncImage(
+                                model = previewBytes,
+                                contentDescription = "Produce photo preview",
+                                contentScale = ContentScale.Crop,
+                                modifier = Modifier
+                                    .size(64.dp)
+                                    .clip(RoundedCornerShape(8.dp)),
+                            )
+                            Text(
+                                text = "Photo ready to send to AgriConnect",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = FreshGreen,
+                                modifier = Modifier.weight(1f),
+                            )
+                            IconButton(
+                                onClick = {
+                                    compressedImageDataUrl = null
+                                    selectedPhotos.clear()
+                                },
+                                modifier = Modifier.testTag("produce_remove_photo_button"),
+                            ) {
+                                Icon(
+                                    Icons.Rounded.Close,
+                                    contentDescription = "Remove photo",
+                                    tint = BelowCostRed,
+                                    modifier = Modifier.size(18.dp),
+                                )
+                            }
+                        }
+                    } else if (selectedPhotos.isNotEmpty()) {
                         Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                             selectedPhotos.forEach { fileName ->
                                 Row(
@@ -346,7 +415,6 @@ fun FarmerProduceSection(
                                 }
                             }
                         }
-                        HonestNoticeBox(text = stringResource(R.string.doc_storage_setup_note))
                     }
 
                     Button(
@@ -361,14 +429,16 @@ fun FarmerProduceSection(
                                 county,
                                 harvestDate,
                                 selectedPhotos.toList(),
+                                compressedImageDataUrl,
                             ) {
                                 productType = ""
                                 quantity = ""
                                 askingPrice = ""
                                 selectedPhotos.clear()
+                                compressedImageDataUrl = null
                             }
                         },
-                        enabled = !isBusy,
+                        enabled = !isBusy && !isCompressingPhoto,
                         shape = MaterialTheme.shapes.small,
                         modifier = Modifier
                             .fillMaxWidth()
@@ -495,9 +565,22 @@ private fun FarmerSubmissionCard(submission: FarmerSubmissionDoc) {
         ) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
+                val subPhotoBytes = remember(submission.imageDataUrl) {
+                    ImageCompressor.decodeJpegDataUrl(submission.imageDataUrl)
+                }
+                if (subPhotoBytes != null) {
+                    AsyncImage(
+                        model = subPhotoBytes,
+                        contentDescription = submission.productType,
+                        contentScale = ContentScale.Crop,
+                        modifier = Modifier
+                            .size(52.dp)
+                            .clip(RoundedCornerShape(8.dp)),
+                    )
+                }
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
                         text = "${submission.productType} • Grade ${submission.parsedGrade.label}",

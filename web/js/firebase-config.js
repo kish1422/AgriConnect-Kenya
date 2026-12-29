@@ -15,7 +15,7 @@ export const FIREBASE_CONFIG = {
 };
 
 export const FIRESTORE_DATABASE_ID =
-  "ai-studio-android-agriconn-6214abda-6214-491c-a87f-fc0dc6f7ca3e";
+  "ai-studio-android-agriconn-6214abda-6742-491c-a87f-fc0dc6f7ca3e";
 
 export const BOOTSTRAP_ADMIN_EMAILS = new Set([
   "kish14@gmail.com",

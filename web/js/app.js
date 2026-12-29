@@ -11,6 +11,7 @@ import {
   calculateProductPricing,
 } from "./constants.js";
 import { showSuccess, showError } from "./popup.js";
+import { compressImageFileToDataUrl, isValidJpegDataUrl } from "./image-util.js";
 import {
   signUpEmail,
   signInEmail,
@@ -66,6 +67,27 @@ import {
 } from "./views-portals.js";
 
 const CART_STORAGE_KEY = "agriconnect_cart_v1";
+const PRODUCT_DRAFT_KEY = "agriconnect_product_draft_v1";
+
+function loadProductDraft() {
+  try {
+    const raw = window.sessionStorage.getItem(PRODUCT_DRAFT_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw);
+    return parsed && typeof parsed === "object" ? parsed : null;
+  } catch {
+    return null;
+  }
+}
+
+function saveProductDraft(draft) {
+  try {
+    if (!draft) window.sessionStorage.removeItem(PRODUCT_DRAFT_KEY);
+    else window.sessionStorage.setItem(PRODUCT_DRAFT_KEY, JSON.stringify(draft));
+  } catch {
+    // Ignore storage quota / private mode failures
+  }
+}
 
 function loadSavedCart() {
   try {
@@ -113,6 +135,10 @@ const state = {
   adminTickets: [],
   platformConfig: null,
   integrationConfigs: {},
+  syncErrors: {},
+  lastSyncMillis: 0,
+  productDraft: loadProductDraft(),
+  farmerProduceDraft: null,
   favorites: new Set(),
   publicCatalog: [],
   catalogLoadedFromServer: false,
@@ -185,10 +211,20 @@ function computeAdminAccess() {
   return null;
 }
 
+function markSyncOk(key) {
+  if (state.syncErrors[key]) delete state.syncErrors[key];
+  state.lastSyncMillis = Date.now();
+}
+
+function markSyncError(key, err) {
+  state.syncErrors[key] = err?.code || err?.message || "Sync interrupted";
+  if (state.route === "portal") scheduleBackgroundRender();
+}
+
 function refreshAdminSubscriptions() {
   state.adminAccess = computeAdminAccess();
   const key = state.adminAccess
-    ? `${state.user?.uid}|${state.adminAccess.isSuperAdmin}|${state.adminAccess.duties.join(",")}`
+    ? `${state.user?.uid}|${Boolean(state.user?.emailVerified)}|${state.adminAccess.isSuperAdmin}|${state.adminAccess.duties.join(",")}`
     : "";
   if (key === activeAdminKey) return;
   activeAdminKey = key;
@@ -206,6 +242,7 @@ function refreshAdminSubscriptions() {
   state.adminTickets = [];
   state.platformConfig = null;
   state.integrationConfigs = {};
+  state.syncErrors = {};
 
   if (!state.adminAccess) return;
   const isCeo = state.adminAccess.isSuperAdmin;
@@ -213,98 +250,185 @@ function refreshAdminSubscriptions() {
 
   if (isCeo || duties.has("STOCK_AND_PRICING")) {
     adminUnsubs.push(
-      subscribeAllCatalogForAdmin((items) => {
-        state.adminCatalog = items;
-        if (state.route === "portal") scheduleBackgroundRender();
-      })
+      subscribeAllCatalogForAdmin(
+        (items) => {
+          state.adminCatalog = items;
+          markSyncOk("catalog");
+          if (state.route === "portal") scheduleBackgroundRender();
+        },
+        (err) => markSyncError("catalog", err)
+      )
     );
   }
   if (isCeo || duties.has("STOCK_AND_PRICING") || duties.has("ORDERS_AND_DISPATCH") || duties.has("ANALYTICS_AND_REPORTS")) {
     adminUnsubs.push(
-      subscribeCollection(COLLECTIONS.ADMIN_BATCHES, (items) => {
-        state.adminBatches = items;
-        if (state.route === "portal") scheduleBackgroundRender();
-      })
+      subscribeCollection(
+        COLLECTIONS.ADMIN_BATCHES,
+        (items) => {
+          state.adminBatches = items;
+          markSyncOk("batches");
+          if (state.route === "portal") scheduleBackgroundRender();
+        },
+        null,
+        null,
+        (err) => markSyncError("batches", err)
+      )
     );
   }
   if (isCeo || duties.has("FARMER_VERIFICATION")) {
     adminUnsubs.push(
-      subscribeCollection(COLLECTIONS.FARMER_PROFILES, (items) => {
-        state.adminFarmers = items;
-        if (state.route === "portal") scheduleBackgroundRender();
-      })
+      subscribeCollection(
+        COLLECTIONS.FARMER_PROFILES,
+        (items) => {
+          state.adminFarmers = items;
+          markSyncOk("farmers");
+          if (state.route === "portal") scheduleBackgroundRender();
+        },
+        null,
+        null,
+        (err) => markSyncError("farmers", err)
+      )
     );
   }
   if (isCeo || duties.has("PAYMENTS_AND_BILLING") || duties.has("ORDERS_AND_DISPATCH") || duties.has("ANALYTICS_AND_REPORTS")) {
     adminUnsubs.push(
-      subscribeCollection(COLLECTIONS.BUYER_PROFILES, (items) => {
-        state.adminBuyers = items;
-        if (state.route === "portal") scheduleBackgroundRender();
-      })
+      subscribeCollection(
+        COLLECTIONS.BUYER_PROFILES,
+        (items) => {
+          state.adminBuyers = items;
+          markSyncOk("buyers");
+          if (state.route === "portal") scheduleBackgroundRender();
+        },
+        null,
+        null,
+        (err) => markSyncError("buyers", err)
+      )
     );
   }
   if (isCeo || duties.has("STOCK_AND_PRICING") || duties.has("ANALYTICS_AND_REPORTS")) {
     adminUnsubs.push(
-      subscribeCollection(COLLECTIONS.FARMER_SUBMISSIONS, (items) => {
-        state.adminSubmissions = items;
-        if (state.route === "portal") scheduleBackgroundRender();
-      })
+      subscribeCollection(
+        COLLECTIONS.FARMER_SUBMISSIONS,
+        (items) => {
+          state.adminSubmissions = items;
+          markSyncOk("submissions");
+          if (state.route === "portal") scheduleBackgroundRender();
+        },
+        null,
+        null,
+        (err) => markSyncError("submissions", err)
+      )
     );
   }
   if (isCeo || duties.has("ORDERS_AND_DISPATCH") || duties.has("PAYMENTS_AND_BILLING") || duties.has("STOCK_AND_PRICING") || duties.has("ANALYTICS_AND_REPORTS")) {
     adminUnsubs.push(
-      subscribeCollection(COLLECTIONS.BUYER_ORDERS, (items) => {
-        state.adminOrders = items;
-        if (state.route === "portal") scheduleBackgroundRender();
-      })
+      subscribeCollection(
+        COLLECTIONS.BUYER_ORDERS,
+        (items) => {
+          state.adminOrders = items;
+          markSyncOk("orders");
+          if (state.route === "portal") scheduleBackgroundRender();
+        },
+        null,
+        null,
+        (err) => markSyncError("orders", err)
+      )
     );
   }
   if (isCeo || duties.has("ORDERS_AND_DISPATCH")) {
     adminUnsubs.push(
-      subscribeCollection(COLLECTIONS.BUYER_COMPLAINTS, (items) => {
-        state.adminComplaints = items;
-        if (state.route === "portal") scheduleBackgroundRender();
-      })
+      subscribeCollection(
+        COLLECTIONS.BUYER_COMPLAINTS,
+        (items) => {
+          state.adminComplaints = items;
+          markSyncOk("complaints");
+          if (state.route === "portal") scheduleBackgroundRender();
+        },
+        null,
+        null,
+        (err) => markSyncError("complaints", err)
+      )
     );
   }
   if (isCeo || duties.has("PAYMENTS_AND_BILLING") || duties.has("ANALYTICS_AND_REPORTS")) {
     adminUnsubs.push(
-      subscribeCollection(COLLECTIONS.PAYMENT_RECEIPTS, (items) => {
-        state.adminReceipts = items;
-        if (state.route === "portal") scheduleBackgroundRender();
-      })
+      subscribeCollection(
+        COLLECTIONS.PAYMENT_RECEIPTS,
+        (items) => {
+          state.adminReceipts = items;
+          markSyncOk("receipts");
+          if (state.route === "portal") scheduleBackgroundRender();
+        },
+        null,
+        null,
+        (err) => markSyncError("receipts", err)
+      )
     );
   }
   if (isCeo || duties.has("SUPPORT_AND_EXTENSION")) {
     adminUnsubs.push(
-      subscribeCollection(COLLECTIONS.SUPPORT_TICKETS, (items) => {
-        state.adminTickets = items;
-        if (state.route === "portal") scheduleBackgroundRender();
-      })
+      subscribeCollection(
+        COLLECTIONS.SUPPORT_TICKETS,
+        (items) => {
+          state.adminTickets = items;
+          markSyncOk("tickets");
+          if (state.route === "portal") scheduleBackgroundRender();
+        },
+        null,
+        null,
+        (err) => markSyncError("tickets", err)
+      )
     );
   }
   if (isCeo) {
     adminUnsubs.push(
-      subscribeCollection(COLLECTIONS.STAFF_MEMBERS, (items) => {
-        state.adminStaff = items;
-        if (state.route === "portal") scheduleBackgroundRender();
-      }),
-      subscribeCollection(COLLECTIONS.USER_ACCOUNTS, (items) => {
-        state.adminUserAccounts = items;
-        if (state.route === "portal") scheduleBackgroundRender();
-      }),
-      subscribeDoc(COLLECTIONS.PLATFORM_CONFIG, "global", (d) => {
-        state.platformConfig = d;
-        if (state.route === "portal") scheduleBackgroundRender();
-      }),
-      subscribeCollection(COLLECTIONS.INTEGRATION_CONFIGS, (items) => {
-        const map = {};
-        for (const item of items) {
-          map[item.integrationId || item.id] = item;
-        }
-        state.integrationConfigs = map;
-        if (state.route === "portal") scheduleBackgroundRender();
-      })
+      subscribeCollection(
+        COLLECTIONS.STAFF_MEMBERS,
+        (items) => {
+          state.adminStaff = items;
+          markSyncOk("staff");
+          if (state.route === "portal") scheduleBackgroundRender();
+        },
+        null,
+        null,
+        (err) => markSyncError("staff", err)
+      ),
+      subscribeCollection(
+        COLLECTIONS.USER_ACCOUNTS,
+        (items) => {
+          state.adminUserAccounts = items;
+          markSyncOk("users");
+          if (state.route === "portal") scheduleBackgroundRender();
+        },
+        null,
+        null,
+        (err) => markSyncError("users", err)
+      ),
+      subscribeDoc(
+        COLLECTIONS.PLATFORM_CONFIG,
+        "global",
+        (d) => {
+          state.platformConfig = d;
+          markSyncOk("platform_config");
+          if (state.route === "portal") scheduleBackgroundRender();
+        },
+        (err) => markSyncError("platform_config", err)
+      ),
+      subscribeCollection(
+        COLLECTIONS.INTEGRATION_CONFIGS,
+        (items) => {
+          const map = {};
+          for (const item of items) {
+            map[item.integrationId || item.id] = item;
+          }
+          state.integrationConfigs = map;
+          markSyncOk("integration_configs");
+          if (state.route === "portal") scheduleBackgroundRender();
+        },
+        null,
+        null,
+        (err) => markSyncError("integration_configs", err)
+      )
     );
   }
 
@@ -586,7 +710,7 @@ function render() {
   } else if (state.modal.type === "product-editor") {
     const existing = state.modal.id ? state.adminCatalog.find((p) => p.id === state.modal.id) : null;
     const costSheet = existing ? state.adminBatches.find((b) => b.id === existing.id) : null;
-    modalRoot.innerHTML = renderProductEditorModalHtml(existing, costSheet, state.busy);
+    modalRoot.innerHTML = renderProductEditorModalHtml(existing, costSheet, state.busy, state.productDraft);
   } else {
     modalRoot.innerHTML = renderCustomActionModal(state.modal);
   }
@@ -618,26 +742,47 @@ function addToCart(product, qty = 1) {
 
 function readProductEditorFormValues(form) {
   const fd = new FormData(form);
+  const existingListingId = form.dataset.existingId || "";
+  const prevImg =
+    state.productDraft && String(state.productDraft.existingListingId || "") === existingListingId
+      ? state.productDraft.imageDataUrl || ""
+      : "";
   return {
-    existingListingId: form.dataset.existingId || "",
+    existingListingId,
     name: String(fd.get("name") || ""),
     category: String(fd.get("category") || "VEGETABLES"),
     grade: String(fd.get("grade") || "A"),
     unit: String(fd.get("unit") || "kg"),
-    stockQuantity: Number(fd.get("stockQuantity") || 0),
-    buyingUnitCost: Number(fd.get("buyingUnitCost") || 0),
+    stockQuantity: String(fd.get("stockQuantity") ?? ""),
+    buyingUnitCost: String(fd.get("buyingUnitCost") ?? ""),
     shortDescription: String(fd.get("shortDescription") || ""),
-    transportKsh: Number(fd.get("transportKsh") || 0),
-    labourKsh: Number(fd.get("labourKsh") || 0),
-    packagingKsh: Number(fd.get("packagingKsh") || 0),
-    storageKsh: Number(fd.get("storageKsh") || 0),
-    paymentChargesKsh: Number(fd.get("paymentChargesKsh") || 0),
-    otherKsh: Number(fd.get("otherKsh") || 0),
+    transportKsh: String(fd.get("transportKsh") ?? "0"),
+    labourKsh: String(fd.get("labourKsh") ?? "0"),
+    packagingKsh: String(fd.get("packagingKsh") ?? "0"),
+    storageKsh: String(fd.get("storageKsh") ?? "0"),
+    paymentChargesKsh: String(fd.get("paymentChargesKsh") ?? "0"),
+    otherKsh: String(fd.get("otherKsh") ?? "0"),
     otherDescription: String(fd.get("otherDescription") || ""),
-    spoilagePercent: Number(fd.get("spoilagePercent") || 0),
-    targetMarginPercent: Number(fd.get("targetMarginPercent") || 20),
-    finalSellingPriceKsh: Number(fd.get("finalSellingPriceKsh") || 0),
+    spoilagePercent: String(fd.get("spoilagePercent") ?? "5"),
+    targetMarginPercent: String(fd.get("targetMarginPercent") ?? "20"),
+    finalSellingPriceKsh: String(fd.get("finalSellingPriceKsh") ?? ""),
     active: form.querySelector("#pe-active")?.checked ?? true,
+    imageDataUrl: prevImg,
+  };
+}
+
+function readFarmerProduceFormValues(form) {
+  const fd = new FormData(form);
+  return {
+    productType: String(fd.get("productType") || ""),
+    category: String(fd.get("category") || "VEGETABLES"),
+    grade: String(fd.get("grade") || "A"),
+    unit: String(fd.get("unit") || "kg"),
+    quantity: String(fd.get("quantity") || ""),
+    askingPriceKsh: String(fd.get("askingPriceKsh") || ""),
+    county: String(fd.get("county") || "Kiambu"),
+    harvestDateIso: String(fd.get("harvestDateIso") || ""),
+    imageDataUrl: state.farmerProduceDraft?.imageDataUrl || "",
   };
 }
 
@@ -650,7 +795,7 @@ async function runWithBusy(task) {
   try {
     const timeoutPromise = new Promise((_, reject) => {
       timeoutId = setTimeout(() => {
-        reject(new Error("Request timed out. Please check your internet connection and try again."));
+        reject(new Error("Server is taking longer than expected. Your entered details are saved — please try again."));
       }, 25000);
     });
     await Promise.race([Promise.resolve().then(task), timeoutPromise]);
@@ -825,6 +970,7 @@ document.addEventListener("click", async (e) => {
     if (!state.user) return;
     await runWithBusy(async () => {
       await state.user.reload();
+      await state.user.getIdToken(true).catch(() => {});
       state.user = auth.currentUser;
       refreshAdminSubscriptions();
       if (state.user?.emailVerified) {
@@ -833,6 +979,17 @@ document.addEventListener("click", async (e) => {
         showError("Email not verified yet. Open the link in your inbox first.");
       }
     });
+    return;
+  }
+  if (action === "retry-sync") {
+    activeAdminKey = "";
+    state.syncErrors = {};
+    if (state.user) {
+      await state.user.getIdToken(true).catch(() => {});
+    }
+    refreshAdminSubscriptions();
+    showSuccess("Refreshing live sync…");
+    render();
     return;
   }
   if (action === "sign-out") {
@@ -963,7 +1120,44 @@ document.addEventListener("click", async (e) => {
     return;
   }
   if (action === "open-product-editor") {
-    state.modal = { type: "product-editor", id: el.dataset.id || "" };
+    const nextId = el.dataset.id || "";
+    if (!state.productDraft || String(state.productDraft.existingListingId || "") !== nextId) {
+      state.productDraft = null;
+      saveProductDraft(null);
+    }
+    state.modal = { type: "product-editor", id: nextId };
+    render();
+    return;
+  }
+  if (action === "clear-product-draft") {
+    state.productDraft = null;
+    saveProductDraft(null);
+    render();
+    return;
+  }
+  if (action === "clear-product-photo") {
+    const form = document.getElementById("product-editor-form");
+    if (form) {
+      const vals = readProductEditorFormValues(form);
+      vals.imageDataUrl = "";
+      state.productDraft = vals;
+      saveProductDraft(vals);
+    } else if (state.productDraft) {
+      state.productDraft.imageDataUrl = "";
+      saveProductDraft(state.productDraft);
+    }
+    render();
+    return;
+  }
+  if (action === "clear-farmer-photo") {
+    const form = document.getElementById("farmer-produce-form");
+    if (form) {
+      const vals = readFarmerProduceFormValues(form);
+      vals.imageDataUrl = "";
+      state.farmerProduceDraft = vals;
+    } else if (state.farmerProduceDraft) {
+      state.farmerProduceDraft.imageDataUrl = "";
+    }
     render();
     return;
   }
@@ -1044,32 +1238,86 @@ document.addEventListener("input", (e) => {
     return;
   }
 
-  // Live pricing preview inside #product-editor-form without stealing focus
+  // Live pricing preview + automatic draft preservation inside #product-editor-form
   if (e.target.closest("#product-editor-form")) {
     const form = e.target.closest("#product-editor-form");
     const values = readProductEditorFormValues(form);
+    state.productDraft = values;
+    saveProductDraft(values);
     const preview = document.getElementById("pricing-preview-box");
     if (preview) {
       const b = calculateProductPricing({
-        stockQty: values.stockQuantity,
-        buyingUnitCost: values.buyingUnitCost,
-        transport: values.transportKsh,
-        labour: values.labourKsh,
-        packaging: values.packagingKsh,
-        storage: values.storageKsh,
-        paymentCharges: values.paymentChargesKsh,
-        other: values.otherKsh,
-        spoilagePercent: values.spoilagePercent,
-        targetMarginPercent: values.targetMarginPercent,
-        overrideSellingPrice: values.finalSellingPriceKsh,
+        stockQty: Number(values.stockQuantity || 0),
+        buyingUnitCost: Number(values.buyingUnitCost || 0),
+        transport: Number(values.transportKsh || 0),
+        labour: Number(values.labourKsh || 0),
+        packaging: Number(values.packagingKsh || 0),
+        storage: Number(values.storageKsh || 0),
+        paymentCharges: Number(values.paymentChargesKsh || 0),
+        other: Number(values.otherKsh || 0),
+        spoilagePercent: Number(values.spoilagePercent || 0),
+        targetMarginPercent: Number(values.targetMarginPercent || 20),
+        overrideSellingPrice: Number(values.finalSellingPriceKsh || 0),
       });
       preview.classList.toggle("is-below-cost", Boolean(b?.isBelowCost));
       preview.innerHTML = buildPricingPreviewInnerHtml(values);
     }
   }
+
+  if (e.target.closest("#farmer-produce-form")) {
+    const form = e.target.closest("#farmer-produce-form");
+    state.farmerProduceDraft = readFarmerProduceFormValues(form);
+  }
 });
 
 document.addEventListener("change", async (e) => {
+  if (e.target.id === "pe-image-input") {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    const form = document.getElementById("product-editor-form");
+    if (form) {
+      state.productDraft = readProductEditorFormValues(form);
+      saveProductDraft(state.productDraft);
+    }
+    try {
+      const dataUrl = await compressImageFileToDataUrl(file);
+      if (isValidJpegDataUrl(dataUrl)) {
+        state.productDraft = { ...(state.productDraft || {}), imageDataUrl: dataUrl };
+        saveProductDraft(state.productDraft);
+        showSuccess("Product picture added.");
+        render();
+      }
+    } catch (err) {
+      showError(err?.message || "Could not process that image.");
+    }
+    return;
+  }
+  if (e.target.id === "fp-image-input") {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    const form = document.getElementById("farmer-produce-form");
+    if (form) state.farmerProduceDraft = readFarmerProduceFormValues(form);
+    try {
+      const dataUrl = await compressImageFileToDataUrl(file);
+      if (isValidJpegDataUrl(dataUrl)) {
+        state.farmerProduceDraft = { ...(state.farmerProduceDraft || {}), imageDataUrl: dataUrl };
+        showSuccess("Harvest photo attached.");
+        render();
+      }
+    } catch (err) {
+      showError(err?.message || "Could not process that image.");
+    }
+    return;
+  }
+  if (e.target.closest("#product-editor-form") && e.target.type !== "file") {
+    const form = e.target.closest("#product-editor-form");
+    state.productDraft = readProductEditorFormValues(form);
+    saveProductDraft(state.productDraft);
+  }
+  if (e.target.closest("#farmer-produce-form") && e.target.type !== "file") {
+    const form = e.target.closest("#farmer-produce-form");
+    state.farmerProduceDraft = readFarmerProduceFormValues(form);
+  }
   if (e.target.id === "catalog-sort") {
     state.filters.sort = e.target.value;
     render();
@@ -1213,18 +1461,21 @@ document.addEventListener("submit", async (e) => {
   }
 
   if (form.id === "farmer-produce-form") {
-    const fd = new FormData(form);
+    const draft = readFarmerProduceFormValues(form);
+    state.farmerProduceDraft = draft;
     await runWithBusy(async () => {
       await submitFarmerProduce(state.user, state.farmerProfile?.fullName, {
-        productType: fd.get("productType"),
-        category: fd.get("category"),
-        grade: fd.get("grade"),
-        unit: fd.get("unit"),
-        quantity: fd.get("quantity"),
-        askingPriceKsh: fd.get("askingPriceKsh"),
-        county: fd.get("county"),
-        harvestDateIso: fd.get("harvestDateIso"),
+        productType: draft.productType,
+        category: draft.category,
+        grade: draft.grade,
+        unit: draft.unit,
+        quantity: draft.quantity,
+        askingPriceKsh: draft.askingPriceKsh,
+        county: draft.county,
+        harvestDateIso: draft.harvestDateIso,
+        imageDataUrl: draft.imageDataUrl,
       });
+      state.farmerProduceDraft = null;
       showSuccess("Harvest uploaded for team verification.");
     });
     return;
@@ -1232,8 +1483,13 @@ document.addEventListener("submit", async (e) => {
 
   if (form.id === "product-editor-form") {
     const values = readProductEditorFormValues(form);
+    // Preserve draft immediately so re-rendering during save or any error NEVER clears user input
+    state.productDraft = values;
+    saveProductDraft(values);
     await runWithBusy(async () => {
       await upsertManagedProduct(state.user.uid, values);
+      state.productDraft = null;
+      saveProductDraft(null);
       state.modal = null;
       showSuccess(values.existingListingId ? "Product updated live." : "Product published live.");
     });
@@ -1392,9 +1648,10 @@ document.addEventListener("visibilitychange", async () => {
   if (document.visibilityState === "visible" && state.user && isPasswordUserUnverified(state.user)) {
     try {
       await state.user.reload();
+      await state.user.getIdToken(true).catch(() => {});
       state.user = auth.currentUser;
       refreshAdminSubscriptions();
-      render();
+      scheduleBackgroundRender();
     } catch {
       // Ignore transient reload error
     }

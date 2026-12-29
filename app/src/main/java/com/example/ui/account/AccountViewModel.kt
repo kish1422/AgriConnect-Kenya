@@ -598,6 +598,7 @@ class AccountViewModel(
         county: String,
         harvestDateIso: String,
         photoRefs: List<String>,
+        imageDataUrl: String? = null,
         onSuccessClear: () -> Unit,
     ) {
         val qty = quantityInput.trim().toDoubleOrNull()
@@ -624,6 +625,7 @@ class AccountViewModel(
                 county = county,
                 harvestDateIso = harvestDateIso.trim(),
                 photoRefs = photoRefs,
+                imageDataUrl = imageDataUrl,
             )
             _isBusy.value = false
             result.fold(
@@ -1443,6 +1445,7 @@ class AccountViewModel(
         finalSellingPriceKsh: Int,
         shortDescription: String,
         active: Boolean,
+        imageDataUrl: String? = null,
         onSuccess: () -> Unit,
     ) {
         viewModelScope.launch {
@@ -1463,6 +1466,7 @@ class AccountViewModel(
                     finalSellingPriceKsh = finalSellingPriceKsh,
                     shortDescription = shortDescription,
                     active = active,
+                    imageDataUrl = imageDataUrl,
                 )
                 res.fold(
                     onSuccess = { savedId ->

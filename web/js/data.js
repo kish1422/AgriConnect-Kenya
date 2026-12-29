@@ -130,7 +130,7 @@ export function subscribePublicCatalog(onData) {
   );
 }
 
-export function subscribeAllCatalogForAdmin(onData) {
+export function subscribeAllCatalogForAdmin(onData, onError = null) {
   return onSnapshot(
     collection(db, COLLECTIONS.PUBLIC_CATALOG),
     (snap) => {
@@ -139,33 +139,45 @@ export function subscribeAllCatalogForAdmin(onData) {
         .sort((a, b) => String(a.name || "").localeCompare(String(b.name || "")));
       onData(items);
     },
-    () => onData([])
+    (err) => {
+      if (onError) onError(err);
+      else onData([]);
+    }
   );
 }
 
-export function subscribePaymentConfig(onData) {
+export function subscribePaymentConfig(onData, onError = null) {
   return onSnapshot(
     doc(db, COLLECTIONS.PUBLIC_PAYMENT_CONFIG, "company"),
     (snap) => onData(snap.exists() ? snap.data() : null),
-    () => onData(null)
+    (err) => {
+      if (onError) onError(err);
+      else onData(null);
+    }
   );
 }
 
-export function subscribeDoc(colName, docId, onData) {
+export function subscribeDoc(colName, docId, onData, onError = null) {
   return onSnapshot(
     doc(db, colName, docId),
     (snap) => onData(snap.exists() ? { id: snap.id, ...snap.data() } : null),
-    () => onData(null)
+    (err) => {
+      if (onError) onError(err);
+      else onData(null);
+    }
   );
 }
 
-export function subscribeCollection(colName, onData, filterField = null, filterVal = null) {
+export function subscribeCollection(colName, onData, filterField = null, filterVal = null, onError = null) {
   const colRef = collection(db, colName);
   const target = filterField ? query(colRef, where(filterField, "==", filterVal)) : colRef;
   return onSnapshot(
     target,
     (snap) => onData(snap.docs.map((d) => ({ id: d.id, ...d.data() }))),
-    () => onData([])
+    (err) => {
+      if (onError) onError(err);
+      else onData([]);
+    }
   );
 }
 
@@ -399,7 +411,14 @@ export async function submitFarmerProduce(user, farmerName, data) {
     throw new Error("Use YYYY-MM-DD for harvest date.");
   }
 
-  await addDoc(collection(db, COLLECTIONS.FARMER_SUBMISSIONS), {
+  const cleanImg =
+    typeof data.imageDataUrl === "string" &&
+    data.imageDataUrl.length <= 220000 &&
+    /^data:image\/jpeg;base64,[A-Za-z0-9+/=]+$/.test(data.imageDataUrl)
+      ? data.imageDataUrl
+      : null;
+
+  const payload = {
     farmerUid: user.uid,
     farmerName: String(farmerName || user.displayName || "Verified Farmer").trim().slice(0, 100),
     productType: cleanProduct,
@@ -410,15 +429,17 @@ export async function submitFarmerProduce(user, farmerName, data) {
     askingPriceKsh: price,
     county: data.county,
     harvestDateIso: data.harvestDateIso,
-    photoRefs: [],
-    photoStatus: "NOT_UPLOADED",
+    photoRefs: cleanImg ? ["harvest_photo.jpg"] : [],
+    photoStatus: cleanImg ? "UPLOADED" : "NOT_UPLOADED",
     status: "SUBMITTED",
     owedAmountKsh: 0,
     paidAmountKsh: 0,
     paymentStatus: "UNPAID",
     createdAt: serverTimestamp(),
     updatedAt: serverTimestamp(),
-  });
+  };
+  if (cleanImg) payload.imageDataUrl = cleanImg;
+  await addDoc(collection(db, COLLECTIONS.FARMER_SUBMISSIONS), payload);
 }
 
 // ---------------- ADMIN & STAFF ----------------
@@ -582,10 +603,16 @@ export async function upsertManagedProduct(adminUid, data) {
   }
 
   // 2. Save clean public catalog listing
+  const cleanImage =
+    typeof data.imageDataUrl === "string" &&
+    data.imageDataUrl.length <= 220000 &&
+    /^data:image\/jpeg;base64,[A-Za-z0-9+/=]+$/.test(data.imageDataUrl)
+      ? data.imageDataUrl
+      : null;
   const catRef = doc(db, COLLECTIONS.PUBLIC_CATALOG, listingId);
   const catSnap = await getDoc(catRef);
   const publishedAt = catSnap.exists() ? catSnap.data().publishedAt || serverTimestamp() : serverTimestamp();
-  await setDoc(catRef, {
+  const publicPayload = {
     name: cleanName,
     category: data.category,
     grade: data.grade,
@@ -596,7 +623,9 @@ export async function upsertManagedProduct(adminUid, data) {
     active: Boolean(data.active),
     publishedAt,
     updatedAt: serverTimestamp(),
-  });
+  };
+  if (cleanImage) publicPayload.imageDataUrl = cleanImage;
+  await setDoc(catRef, publicPayload);
 
   return listingId;
 }

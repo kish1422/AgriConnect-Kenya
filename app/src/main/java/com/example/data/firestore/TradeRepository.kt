@@ -10,6 +10,7 @@ import com.example.domain.model.ProduceGrade
 import com.example.domain.model.PublicProductListing
 import com.example.domain.pricing.BatchPricingBreakdown
 import com.example.domain.pricing.PricingEngine
+import com.example.domain.util.ImageCompressor
 import com.example.domain.util.KenyaFormatters
 import com.google.firebase.Firebase
 import com.google.firebase.auth.FirebaseAuth
@@ -117,6 +118,7 @@ class TradeRepository(
         county: String,
         harvestDateIso: String,
         photoRefs: List<String>,
+        imageDataUrl: String? = null,
     ): Result<Unit> {
         val path = FirestoreCollections.FARMER_SUBMISSIONS
         return try {
@@ -131,15 +133,16 @@ class TradeRepository(
             require(harvestDateIso.matches(Regex("^\\d{4}-\\d{2}-\\d{2}$"))) {
                 "Use YYYY-MM-DD for harvest date (e.g. 2026-12-27)."
             }
+            val safeImageUrl = ImageCompressor.sanitizeJpegDataUrl(imageDataUrl)
             val cleanPhotos = photoRefs.map { it.trim().take(200) }.filter { it.isNotBlank() }.take(8)
-            val photoStatus = if (cleanPhotos.isNotEmpty()) {
-                DocumentUploadStatus.PENDING_STORAGE_SETUP.name
-            } else {
-                DocumentUploadStatus.NOT_UPLOADED.name
+            val photoStatus = when {
+                safeImageUrl != null -> DocumentUploadStatus.UPLOADED.name
+                cleanPhotos.isNotEmpty() -> DocumentUploadStatus.PENDING_STORAGE_SETUP.name
+                else -> DocumentUploadStatus.NOT_UPLOADED.name
             }
 
             val docRef = db.collection(FirestoreCollections.FARMER_SUBMISSIONS).document()
-            val payload = mapOf(
+            val payload = mutableMapOf<String, Any?>(
                 "farmerUid" to uid,
                 "farmerName" to farmerName.trim().take(100).ifBlank { "Verified Farmer" },
                 "productType" to cleanProduct,
@@ -159,6 +162,9 @@ class TradeRepository(
                 "createdAt" to FieldValue.serverTimestamp(),
                 "updatedAt" to FieldValue.serverTimestamp(),
             )
+            if (safeImageUrl != null) {
+                payload["imageDataUrl"] = safeImageUrl
+            }
             docRef.set(payload).await()
             Result.success(Unit)
         } catch (e: CancellationException) {
@@ -487,6 +493,7 @@ class TradeRepository(
         finalSellingPriceKsh: Int,
         shortDescription: String,
         active: Boolean,
+        imageDataUrl: String? = null,
     ): Result<String> {
         val cleanName = name.trim()
         val cleanUnit = unit.trim()
@@ -604,7 +611,8 @@ class TradeRepository(
             val catalogRef = db.collection(FirestoreCollections.PUBLIC_CATALOG).document(listingId)
             val existingCatalog = catalogRef.get().await()
             val publishedAtValue: Any = existingCatalog.getTimestamp("publishedAt") ?: FieldValue.serverTimestamp()
-            val publicPayload = mapOf(
+            val safeImageUrl = ImageCompressor.sanitizeJpegDataUrl(imageDataUrl)
+            val publicPayload = mutableMapOf<String, Any?>(
                 "name" to cleanName,
                 "category" to category.name,
                 "grade" to grade.name,
@@ -616,6 +624,9 @@ class TradeRepository(
                 "publishedAt" to publishedAtValue,
                 "updatedAt" to FieldValue.serverTimestamp(),
             )
+            if (safeImageUrl != null) {
+                publicPayload["imageDataUrl"] = safeImageUrl
+            }
             catalogRef.set(publicPayload).await()
 
             Result.success(listingId)

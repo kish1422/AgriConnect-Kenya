@@ -47,6 +47,7 @@ data class FarmerSubmissionDoc(
     val harvestDateIso: String = "",
     val photoRefs: List<String> = emptyList(),
     val photoStatus: String = DocumentUploadStatus.NOT_UPLOADED.name,
+    val imageDataUrl: String? = null,
     val status: String = ProduceSubmissionStatus.SUBMITTED.name,
     val acceptedQuantity: Double? = null,
     val acceptedUnitPriceKsh: Double? = null,
@@ -136,6 +137,7 @@ data class PublicCatalogDoc(
     val approvedPriceKsh: Long = 0L,
     val availableQuantity: Double = 0.0,
     val shortDescription: String = "",
+    val imageDataUrl: String? = null,
     val active: Boolean = false,
     @ServerTimestamp val publishedAt: Timestamp? = null,
     @ServerTimestamp val updatedAt: Timestamp? = null,
@@ -159,6 +161,7 @@ data class PublicCatalogDoc(
                 ProduceCategory.SEEDS_AND_SEEDLINGS -> com.example.R.drawable.img_produce_grain
                 else -> com.example.R.drawable.img_hero_harvest
             },
+            imageDataUrl = imageDataUrl,
             shortDescription = shortDescription,
         )
     }

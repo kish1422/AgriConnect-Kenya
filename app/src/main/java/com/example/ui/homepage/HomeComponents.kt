@@ -57,6 +57,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -736,14 +737,17 @@ fun ProductListingCard(
                     .aspectRatio(16f / 10f)
                     .background(MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.45f)),
             ) {
-                if (listing.imageResId != null) {
-                    val previewPainter = if (LocalInspectionMode.current) {
+                val customPhotoBytes = remember(listing.imageDataUrl) {
+                    com.example.domain.util.ImageCompressor.decodeJpegDataUrl(listing.imageDataUrl)
+                }
+                if (customPhotoBytes != null || listing.imageResId != null) {
+                    val previewPainter = if (LocalInspectionMode.current && listing.imageResId != null) {
                         painterResource(listing.imageResId)
                     } else {
                         null
                     }
                     AsyncImage(
-                        model = listing.imageResId,
+                        model = customPhotoBytes ?: listing.imageResId,
                         contentDescription = stringResource(R.string.cd_product_image, listing.name),
                         placeholder = previewPainter,
                         error = previewPainter,

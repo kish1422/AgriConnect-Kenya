@@ -391,7 +391,7 @@ private fun AuthenticatedAccountPortal(
                                 farmPhotoRef = farmRef,
                             )
                         },
-                        onSubmitProduce = { productType, category, grade, unit, qty, price, county, harvestDate, photos, onClear ->
+                        onSubmitProduce = { productType, category, grade, unit, qty, price, county, harvestDate, photos, imageDataUrl, onClear ->
                             accountViewModel.submitProduce(
                                 farmerName = state.farmerProfile?.fullName?.ifBlank { displayName } ?: displayName,
                                 productType = productType,
@@ -403,6 +403,7 @@ private fun AuthenticatedAccountPortal(
                                 county = county,
                                 harvestDateIso = harvestDate,
                                 photoRefs = photos,
+                                imageDataUrl = imageDataUrl,
                                 onSuccessClear = onClear,
                             )
                         },

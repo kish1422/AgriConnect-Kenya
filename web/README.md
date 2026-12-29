@@ -1,6 +1,6 @@
 # AgriConnect Kenya — Web & iPhone Safari App
 
-This folder contains the browser version of **AgriConnect Kenya**, connected to the **exact same Firebase Authentication** and **exact same Firestore database** (`ai-studio-android-agriconn-6214abda-6214-491c-a87f-fc0dc6f7ca3e` in project `gen-lang-client-0041460002`) as the Android app.
+This folder contains the browser version of **AgriConnect Kenya**, connected to the **exact same Firebase Authentication** and **exact same Firestore database** (`ai-studio-android-agriconn-6214abda-6742-491c-a87f-fc0dc6f7ca3e` in project `gen-lang-client-0041460002`) as the Android app.
 
 No build step or bundler is required. Everything runs directly as standard ES modules so it works smoothly on iPhone Safari, Android Chrome, and desktop browsers.
 

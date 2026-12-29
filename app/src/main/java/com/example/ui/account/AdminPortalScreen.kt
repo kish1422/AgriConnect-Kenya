@@ -1,8 +1,10 @@
 package com.example.ui.account
 
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -19,6 +21,7 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.AdminPanelSettings
@@ -200,8 +203,9 @@ fun AdminPortalScreen(
         finalSellingPriceKsh: Int,
         shortDescription: String,
         active: Boolean,
+        imageDataUrl: String?,
         onSuccess: () -> Unit,
-    ) -> Unit = { _, _, _, _, _, _, _, _, _, _, _, _, _, _ -> },
+    ) -> Unit = { _, _, _, _, _, _, _, _, _, _, _, _, _, _, _ -> },
     onDeleteManagedProduct: (listingId: String, name: String) -> Unit = { _, _ -> },
     onBackHome: () -> Unit,
     onSignOut: () -> Unit,
@@ -285,15 +289,43 @@ fun AdminPortalScreen(
                                 tint = MaterialTheme.colorScheme.primary,
                             )
                             Column(modifier = Modifier.weight(1f)) {
-                                Text(
-                                    text = if (adminAccess.isSuperAdmin) {
-                                        "SUPER ADMIN / CEO CONSOLE"
-                                    } else {
-                                        "DUTY-LOCKED STAFF • ${adminAccess.staffMember?.jobTitle?.uppercase() ?: "STAFF"}"
-                                    },
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = MaterialTheme.colorScheme.primary,
-                                )
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                ) {
+                                    Text(
+                                        text = if (adminAccess.isSuperAdmin) {
+                                            "SUPER ADMIN / CEO CONSOLE"
+                                        } else {
+                                            "DUTY-LOCKED STAFF • ${adminAccess.staffMember?.jobTitle?.uppercase() ?: "STAFF"}"
+                                        },
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.primary,
+                                        modifier = Modifier.weight(1f, fill = false),
+                                    )
+                                    Surface(
+                                        color = com.example.ui.theme.FreshGreenContainer,
+                                        shape = RoundedCornerShape(999.dp),
+                                        modifier = Modifier.testTag("admin_live_sync_badge"),
+                                    ) {
+                                        Row(
+                                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                        ) {
+                                            Box(
+                                                modifier = Modifier
+                                                    .size(7.dp)
+                                                    .background(FreshGreen, CircleShape)
+                                            )
+                                            Text(
+                                                text = "Live Sync",
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = com.example.ui.theme.OnFreshGreenContainer,
+                                            )
+                                        }
+                                    }
+                                }
                                 Text(
                                     text = if (adminAccess.isSuperAdmin) {
                                         stringResource(R.string.admin_portal_subtitle)

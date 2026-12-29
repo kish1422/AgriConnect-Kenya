@@ -3,7 +3,7 @@ import {
   KENYAN_COUNTIES,
   escapeHtml,
   categoryLabel,
-  categoryImage,
+  resolveProductImage,
   formatKsh,
   formatQty,
 } from "./constants.js";
@@ -65,7 +65,7 @@ export function renderHomeView(state) {
           return `
             <article class="product-card" data-product-card="${escapeHtml(item.id)}">
               <div class="product-media" data-action="open-product" data-id="${escapeHtml(item.id)}" role="button" tabindex="0" aria-label="View ${escapeHtml(item.name)}">
-                <img src="${escapeHtml(categoryImage(item.category))}" alt="${escapeHtml(item.name)}" loading="lazy" />
+                <img src="${escapeHtml(resolveProductImage(item))}" alt="${escapeHtml(item.name)}" loading="lazy" />
                 <span class="grade-badge">${escapeHtml(gradeBadgeLabel(item.grade))}</span>
                 <button
                   type="button"
@@ -218,7 +218,7 @@ export function renderProductModalHtml(product, state) {
           <button type="button" class="modal-close" data-action="close-modal" aria-label="Close">×</button>
         </div>
         <img
-          src="${escapeHtml(categoryImage(product.category))}"
+          src="${escapeHtml(resolveProductImage(product))}"
           alt="${escapeHtml(product.name)}"
           style="width: 100%; aspect-ratio: 16 / 10; object-fit: cover; border-radius: 14px;"
         />

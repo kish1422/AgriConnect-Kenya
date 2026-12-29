@@ -7,11 +7,13 @@ import {
   KENYAN_COUNTIES,
   escapeHtml,
   categoryLabel,
+  resolveProductImage,
   orderStatusLabel,
   formatKsh,
   formatQty,
   calculateProductPricing,
 } from "./constants.js";
+import { isValidJpegDataUrl } from "./image-util.js";
 import {
   renderAdminOverviewTab,
   renderAdminAnalyticsTab,
@@ -269,6 +271,8 @@ export function renderFarmerPortal(state) {
       `;
     } else {
       const todayIso = new Date().toISOString().slice(0, 10);
+      const fpDraft = state.farmerProduceDraft || {};
+      const fpImg = isValidJpegDataUrl(fpDraft.imageDataUrl) ? fpDraft.imageDataUrl : "";
       body = `
         <div class="stack">
           <form id="farmer-produce-form" class="card" novalidate>
@@ -277,36 +281,48 @@ export function renderFarmerPortal(state) {
             <div class="form-grid">
               <div class="field">
                 <label for="fp-prod">Produce Name</label>
-                <input id="fp-prod" name="productType" class="input" placeholder="e.g. Fresh Plum Tomatoes" required />
+                <input id="fp-prod" name="productType" class="input" placeholder="e.g. Fresh Plum Tomatoes" value="${escapeHtml(fpDraft.productType || "")}" required />
               </div>
               <div class="field">
                 <label for="fp-cat">Category</label>
-                <select id="fp-cat" name="category" class="select">${categoryOptionsHtml("VEGETABLES")}</select>
+                <select id="fp-cat" name="category" class="select">${categoryOptionsHtml(fpDraft.category || "VEGETABLES")}</select>
               </div>
               <div class="field">
                 <label for="fp-grade">Grade</label>
-                <select id="fp-grade" name="grade" class="select">${gradeOptionsHtml("A")}</select>
+                <select id="fp-grade" name="grade" class="select">${gradeOptionsHtml(fpDraft.grade || "A")}</select>
               </div>
               <div class="field">
                 <label for="fp-unit">Unit</label>
-                <input id="fp-unit" name="unit" class="input" placeholder="kg, 90 kg bag, tray" value="kg" required />
+                <input id="fp-unit" name="unit" class="input" placeholder="kg, 90 kg bag, tray" value="${escapeHtml(fpDraft.unit || "kg")}" required />
               </div>
               <div class="field">
                 <label for="fp-qty">Quantity Available</label>
-                <input id="fp-qty" name="quantity" type="number" step="0.01" min="0.1" class="input" required />
+                <input id="fp-qty" name="quantity" type="number" step="0.01" min="0.1" class="input" value="${escapeHtml(fpDraft.quantity || "")}" required />
               </div>
               <div class="field">
                 <label for="fp-price">Asking Price per Unit (KSh)</label>
-                <input id="fp-price" name="askingPriceKsh" type="number" step="0.01" min="1" class="input" required />
+                <input id="fp-price" name="askingPriceKsh" type="number" step="0.01" min="1" class="input" value="${escapeHtml(fpDraft.askingPriceKsh || "")}" required />
               </div>
               <div class="field">
                 <label for="fp-county">Farm County</label>
-                <select id="fp-county" name="county" class="select">${countyOptionsHtml(profile?.county || "Kiambu")}</select>
+                <select id="fp-county" name="county" class="select">${countyOptionsHtml(fpDraft.county || profile?.county || "Kiambu")}</select>
               </div>
               <div class="field">
                 <label for="fp-date">Harvest Date</label>
-                <input id="fp-date" name="harvestDateIso" type="date" class="input" value="${escapeHtml(todayIso)}" required />
+                <input id="fp-date" name="harvestDateIso" type="date" class="input" value="${escapeHtml(fpDraft.harvestDateIso || todayIso)}" required />
               </div>
+            </div>
+            <div class="image-upload-box">
+              <label for="fp-image-input" class="small bold">Harvest Photo (Optional)</label>
+              <input id="fp-image-input" type="file" accept="image/*" class="input" />
+              ${
+                fpImg
+                  ? `<div class="image-preview-row">
+                      <img src="${escapeHtml(fpImg)}" alt="Harvest preview" class="image-preview-thumb" />
+                      <button type="button" class="btn btn-outline btn-sm" data-action="clear-farmer-photo">Remove Photo</button>
+                    </div>`
+                  : `<p class="muted small">Add a clear photo of your produce (automatically resized for fast upload).</p>`
+              }
             </div>
             <button type="submit" class="btn btn-primary" ${state.busy ? "disabled" : ""}>Submit Harvest</button>
           </form>
@@ -318,10 +334,13 @@ export function renderFarmerPortal(state) {
                   .map(
                     (s) => `
                   <div class="card">
-                    <div class="row-between">
-                      <div>
-                        <p class="bold">${escapeHtml(s.productType)} (${escapeHtml(s.grade)})</p>
-                        <p class="muted small">${formatQty(s.submittedQuantity)} ${escapeHtml(s.unit)} · Asking KSh ${formatKsh(s.askingPriceKsh)}/${escapeHtml(s.unit)}</p>
+                    <div class="row-between" style="align-items: flex-start; gap: 10px;">
+                      <div class="row" style="gap: 10px; align-items: flex-start; flex: 1; min-width: 180px;">
+                        ${isValidJpegDataUrl(s.imageDataUrl) ? `<img src="${escapeHtml(s.imageDataUrl)}" alt="${escapeHtml(s.productType)}" class="catalog-thumb" />` : ""}
+                        <div>
+                          <p class="bold">${escapeHtml(s.productType)} (${escapeHtml(s.grade)})</p>
+                          <p class="muted small">${formatQty(s.submittedQuantity)} ${escapeHtml(s.unit)} · Asking KSh ${formatKsh(s.askingPriceKsh)}/${escapeHtml(s.unit)}</p>
+                        </div>
                       </div>
                       <span class="badge ${statusBadgeClass(s.status)}">${escapeHtml(s.status)}</span>
                     </div>
@@ -475,14 +494,17 @@ export function renderAdminPortal(state) {
         return `
           <div class="card">
             <div class="row-between" style="align-items: flex-start; flex-wrap: wrap;">
-              <div style="min-width: 200px; flex: 1;">
-                <div class="row-wrap" style="gap: 6px; margin-bottom: 4px;">
-                  <span class="bold">${escapeHtml(item.name)}</span>
-                  <span class="badge ${item.active ? "badge-green" : "badge-red"}">${item.active ? "LIVE" : "PAUSED"}</span>
-                  <span class="badge badge-neutral">${escapeHtml(item.grade)}</span>
+              <div class="row" style="gap: 12px; align-items: flex-start; min-width: 220px; flex: 1;">
+                <img src="${escapeHtml(resolveProductImage(item))}" alt="${escapeHtml(item.name)}" class="catalog-thumb" />
+                <div style="min-width: 140px; flex: 1;">
+                  <div class="row-wrap" style="gap: 6px; margin-bottom: 4px;">
+                    <span class="bold">${escapeHtml(item.name)}</span>
+                    <span class="badge ${item.active ? "badge-green" : "badge-red"}">${item.active ? "LIVE" : "PAUSED"}</span>
+                    <span class="badge badge-neutral">${escapeHtml(item.grade)}</span>
+                  </div>
+                  <p class="small"><strong>KSh ${formatKsh(item.approvedPriceKsh)}</strong> / ${escapeHtml(item.unit)} · ${formatQty(item.availableQuantity)} avail. · ${escapeHtml(categoryLabel(item.category))}</p>
+                  <p class="muted small" style="margin-top: 3px;">${escapeHtml(profitLine)}</p>
                 </div>
-                <p class="small"><strong>KSh ${formatKsh(item.approvedPriceKsh)}</strong> / ${escapeHtml(item.unit)} · ${formatQty(item.availableQuantity)} avail. · ${escapeHtml(categoryLabel(item.category))}</p>
-                <p class="muted small" style="margin-top: 3px;">${escapeHtml(profitLine)}</p>
               </div>
               <div class="row">
                 <button type="button" class="btn btn-outline btn-sm" data-action="open-product-editor" data-id="${escapeHtml(item.id)}">Edit</button>
@@ -580,11 +602,14 @@ export function renderAdminPortal(state) {
                 .map(
                   (s) => `
                 <div class="card">
-                  <div class="row-between" style="flex-wrap: wrap;">
-                    <div>
-                      <p class="bold">${escapeHtml(s.productType)} (${escapeHtml(s.grade)}) — ${escapeHtml(s.farmerName || "")}</p>
-                      <p class="muted small">${formatQty(s.submittedQuantity)} ${escapeHtml(s.unit)} · Asking KSh ${formatKsh(s.askingPriceKsh)}/${escapeHtml(s.unit)} · ${escapeHtml(s.county || "")}</p>
-                      ${s.status === "ACCEPTED" ? `<p class="small">Accepted: ${formatQty(s.acceptedQuantity)} × KSh ${formatKsh(s.acceptedUnitPriceKsh)} · Owed: <strong>KSh ${formatKsh(s.owedAmountKsh)}</strong> · Paid: <strong>KSh ${formatKsh(s.paidAmountKsh)}</strong></p>` : ""}
+                  <div class="row-between" style="flex-wrap: wrap; align-items: flex-start;">
+                    <div class="row" style="gap: 10px; align-items: flex-start; flex: 1; min-width: 200px;">
+                      ${isValidJpegDataUrl(s.imageDataUrl) ? `<img src="${escapeHtml(s.imageDataUrl)}" alt="${escapeHtml(s.productType)}" class="catalog-thumb" />` : ""}
+                      <div>
+                        <p class="bold">${escapeHtml(s.productType)} (${escapeHtml(s.grade)}) — ${escapeHtml(s.farmerName || "")}</p>
+                        <p class="muted small">${formatQty(s.submittedQuantity)} ${escapeHtml(s.unit)} · Asking KSh ${formatKsh(s.askingPriceKsh)}/${escapeHtml(s.unit)} · ${escapeHtml(s.county || "")}</p>
+                        ${s.status === "ACCEPTED" ? `<p class="small">Accepted: ${formatQty(s.acceptedQuantity)} × KSh ${formatKsh(s.acceptedUnitPriceKsh)} · Owed: <strong>KSh ${formatKsh(s.owedAmountKsh)}</strong> · Paid: <strong>KSh ${formatKsh(s.paidAmountKsh)}</strong></p>` : ""}
+                      </div>
                     </div>
                     <span class="badge ${statusBadgeClass(s.status)}">${escapeHtml(s.status)}</span>
                   </div>
@@ -667,18 +692,33 @@ export function renderAdminPortal(state) {
     `;
   }
 
+  const syncErrKeys = Object.keys(state.syncErrors || {});
+  const hasSyncErr = syncErrKeys.length > 0;
+  const syncPillHtml = hasSyncErr
+    ? `<span class="live-pill is-error"><span class="live-dot"></span>Sync Issue (${syncErrKeys.length})</span>`
+    : `<span class="live-pill" title="Connected in real time to AgriConnect Firestore"><span class="live-dot"></span>Live Sync</span>`;
+
   return `
     <div class="stack">
       <div class="row-between" style="flex-wrap: wrap;">
         <div>
-          <h2>${isCeo ? "CEO Admin Console" : "Staff Operations Console"}</h2>
+          <div class="row-wrap" style="gap: 8px; align-items: center;">
+            <h2>${isCeo ? "CEO Admin Console" : "Staff Operations Console"}</h2>
+            ${syncPillHtml}
+          </div>
           <p class="muted small">${escapeHtml(state.user?.email || "")} · ${isCeo ? "Full Access" : `${(access?.duties || []).length} duty module(s)`}</p>
         </div>
         <div class="row-wrap">
+          ${hasSyncErr ? `<button type="button" class="btn btn-outline btn-sm" data-action="retry-sync">Retry Sync</button>` : ""}
           <button type="button" class="btn btn-outline btn-sm" data-nav="home">&larr; Home</button>
           <button type="button" class="btn btn-outline btn-sm" data-action="sign-out">Sign Out</button>
         </div>
       </div>
+      ${
+        hasSyncErr
+          ? `<div class="card-subtle small danger-text">Real-time sync warning: ${escapeHtml(Object.values(state.syncErrors)[0] || "Could not refresh some records.")} Tap <strong>Retry Sync</strong> or verify your email is confirmed.</div>`
+          : ""
+      }
 
       <div class="tabs">
         ${allowedTabs
@@ -752,30 +792,34 @@ export function buildPricingPreviewInnerHtml(values) {
   `;
 }
 
-export function renderProductEditorModalHtml(product, costSheet, isBusy = false) {
+export function renderProductEditorModalHtml(product, costSheet, isBusy = false, draft = null) {
   const isEdit = Boolean(product);
   const contribs = Array.isArray(costSheet?.contributions) ? costSheet.contributions : [];
   const defaultBuyCost = contribs[0]?.unitPriceKsh ?? (product ? Math.round(Number(product.approvedPriceKsh || 0) * 0.72) : 0);
+  const useDraft = Boolean(draft) && String(draft.existingListingId || "") === String(product?.id || "");
+  const d = useDraft ? draft : null;
   const vals = {
-    name: product?.name || "",
-    category: product?.category || "VEGETABLES",
-    grade: product?.grade || "A",
-    unit: product?.unit || "kg",
-    stockQuantity: product?.availableQuantity ?? 100,
-    shortDescription: product?.shortDescription || "",
-    active: product ? Boolean(product.active) : true,
-    buyingUnitCost: defaultBuyCost,
-    transportKsh: costSheet?.transportKsh ?? 0,
-    labourKsh: costSheet?.labourKsh ?? 0,
-    packagingKsh: costSheet?.packagingKsh ?? 0,
-    storageKsh: costSheet?.storageKsh ?? 0,
-    paymentChargesKsh: costSheet?.paymentChargesKsh ?? 0,
-    otherKsh: costSheet?.otherKsh ?? 0,
-    otherDescription: costSheet?.otherDescription || "",
-    spoilagePercent: costSheet?.spoilagePercent ?? 5,
-    targetMarginPercent: costSheet?.targetMarginPercent ?? 20,
-    finalSellingPriceKsh: product?.approvedPriceKsh ?? "",
+    name: d ? d.name : (product?.name || ""),
+    category: d ? d.category : (product?.category || "VEGETABLES"),
+    grade: d ? d.grade : (product?.grade || "A"),
+    unit: d ? d.unit : (product?.unit || "kg"),
+    stockQuantity: d ? d.stockQuantity : (product?.availableQuantity ?? 100),
+    shortDescription: d ? d.shortDescription : (product?.shortDescription || ""),
+    active: d ? Boolean(d.active) : (product ? Boolean(product.active) : true),
+    buyingUnitCost: d ? d.buyingUnitCost : defaultBuyCost,
+    transportKsh: d ? d.transportKsh : (costSheet?.transportKsh ?? 0),
+    labourKsh: d ? d.labourKsh : (costSheet?.labourKsh ?? 0),
+    packagingKsh: d ? d.packagingKsh : (costSheet?.packagingKsh ?? 0),
+    storageKsh: d ? d.storageKsh : (costSheet?.storageKsh ?? 0),
+    paymentChargesKsh: d ? d.paymentChargesKsh : (costSheet?.paymentChargesKsh ?? 0),
+    otherKsh: d ? d.otherKsh : (costSheet?.otherKsh ?? 0),
+    otherDescription: d ? d.otherDescription : (costSheet?.otherDescription || ""),
+    spoilagePercent: d ? d.spoilagePercent : (costSheet?.spoilagePercent ?? 5),
+    targetMarginPercent: d ? d.targetMarginPercent : (costSheet?.targetMarginPercent ?? 20),
+    finalSellingPriceKsh: d ? d.finalSellingPriceKsh : (product?.approvedPriceKsh ?? ""),
+    imageDataUrl: d ? (d.imageDataUrl || "") : (product?.imageDataUrl || ""),
   };
+  const validPreviewImg = isValidJpegDataUrl(vals.imageDataUrl) ? vals.imageDataUrl : "";
 
   const b = calculateProductPricing({
     stockQty: vals.stockQuantity,
@@ -830,6 +874,19 @@ export function renderProductEditorModalHtml(product, costSheet, isBusy = false)
           <div class="field">
             <label for="pe-desc">Short Description</label>
             <textarea id="pe-desc" name="shortDescription" class="textarea" placeholder="Freshness, sizing, packaging details…">${escapeHtml(vals.shortDescription)}</textarea>
+          </div>
+
+          <div class="image-upload-box">
+            <label for="pe-image-input" class="small bold">Product Picture (Optional)</label>
+            <input id="pe-image-input" type="file" accept="image/*" class="input" />
+            ${
+              validPreviewImg
+                ? `<div class="image-preview-row">
+                    <img src="${escapeHtml(validPreviewImg)}" alt="Product preview" class="image-preview-thumb" />
+                    <button type="button" class="btn btn-outline btn-sm" data-action="clear-product-photo">Remove Photo</button>
+                  </div>`
+                : `<p class="muted small">Upload a product photo from your phone or computer (resized automatically for fast loading).</p>`
+            }
           </div>
 
           <div class="card-subtle stack">
@@ -889,7 +946,8 @@ export function renderProductEditorModalHtml(product, costSheet, isBusy = false)
             </label>
           </div>
 
-          <div class="row">
+          <div class="row-wrap">
+            <button type="button" class="btn btn-outline" data-action="clear-product-draft">Clear</button>
             <button type="button" class="btn btn-outline" data-action="close-modal" style="flex: 1;">Cancel</button>
             <button type="submit" class="btn btn-primary" style="flex: 2;" ${isBusy ? "disabled" : ""}>
               ${isBusy ? "Saving…" : isEdit ? "Save Changes" : "Publish Product"}

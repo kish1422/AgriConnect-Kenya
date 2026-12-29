@@ -191,10 +191,13 @@ fun ProductDetailScreen(
                                 .aspectRatio(16f / 10f)
                                 .background(MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.45f)),
                         ) {
-                            if (listing.imageResId != null) {
-                                val preview = if (LocalInspectionMode.current) painterResource(listing.imageResId) else null
+                            val customPhotoBytes = remember(listing.imageDataUrl) {
+                                com.example.domain.util.ImageCompressor.decodeJpegDataUrl(listing.imageDataUrl)
+                            }
+                            if (customPhotoBytes != null || listing.imageResId != null) {
+                                val preview = if (LocalInspectionMode.current && listing.imageResId != null) painterResource(listing.imageResId) else null
                                 AsyncImage(
-                                    model = listing.imageResId,
+                                    model = customPhotoBytes ?: listing.imageResId,
                                     contentDescription = listing.name,
                                     placeholder = preview,
                                     error = preview,

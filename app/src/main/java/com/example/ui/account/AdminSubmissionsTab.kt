@@ -37,14 +37,18 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
+import coil.compose.AsyncImage
 import com.example.R
 import com.example.data.firestore.FarmerSubmissionDoc
 import com.example.data.firestore.ProduceSubmissionStatus
+import com.example.domain.util.ImageCompressor
 import com.example.domain.util.KenyaFormatters
 import com.example.ui.theme.BelowCostBg
 import com.example.ui.theme.BelowCostRed
@@ -399,9 +403,22 @@ private fun AdminSubmissionCard(
         ) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
+                val subPhotoBytes = remember(submission.imageDataUrl) {
+                    ImageCompressor.decodeJpegDataUrl(submission.imageDataUrl)
+                }
+                if (subPhotoBytes != null) {
+                    AsyncImage(
+                        model = subPhotoBytes,
+                        contentDescription = submission.productType,
+                        contentScale = ContentScale.Crop,
+                        modifier = Modifier
+                            .size(56.dp)
+                            .clip(RoundedCornerShape(8.dp)),
+                    )
+                }
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
                         text = "${submission.productType} • Grade ${submission.parsedGrade.label}",

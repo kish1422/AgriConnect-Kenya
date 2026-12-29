@@ -18,5 +18,6 @@ data class PublicProductListing(
     val availableQuantity: Double,
     val isDemo: Boolean = false,
     @param:DrawableRes val imageResId: Int? = null,
+    val imageDataUrl: String? = null,
     val shortDescription: String,
 )

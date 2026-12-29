@@ -168,6 +168,14 @@ export function categoryImage(category) {
   return "assets/hero.jpg";
 }
 
+export function resolveProductImage(item) {
+  const raw = item?.imageDataUrl;
+  if (typeof raw === "string" && raw.length <= 220000 && /^data:image\/jpeg;base64,[A-Za-z0-9+/=]+$/.test(raw)) {
+    return raw;
+  }
+  return categoryImage(item?.category);
+}
+
 export function orderStatusLabel(status) {
   return ORDER_STATUSES.find((s) => s.id === status)?.label || status || "Order Placed";
 }

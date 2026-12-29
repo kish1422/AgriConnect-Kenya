@@ -103,8 +103,9 @@ fun AdminStockPricingContent(
         finalSellingPriceKsh: Int,
         shortDescription: String,
         active: Boolean,
+        imageDataUrl: String?,
         onSuccess: () -> Unit,
-    ) -> Unit = { _, _, _, _, _, _, _, _, _, _, _, _, _, _ -> },
+    ) -> Unit = { _, _, _, _, _, _, _, _, _, _, _, _, _, _, _ -> },
     onDeleteManagedProduct: (listingId: String, name: String) -> Unit = { _, _ -> },
     onSaveDefaultMargin: (String) -> Unit,
     onSaveBatch: (

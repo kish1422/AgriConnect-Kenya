@@ -1,8 +1,13 @@
 package com.example.ui.account
 
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.PickVisualMediaRequest
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -18,7 +23,9 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.AddPhotoAlternate
 import androidx.compose.material.icons.rounded.AutoAwesome
+import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.Inventory2
@@ -26,6 +33,7 @@ import androidx.compose.material.icons.rounded.Warning
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -41,15 +49,21 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
+import coil.compose.AsyncImage
 import com.example.data.firestore.AdminBatchDoc
 import com.example.data.firestore.PublicCatalogDoc
 import com.example.domain.model.BatchContribution
@@ -57,6 +71,7 @@ import com.example.domain.model.BatchExpenses
 import com.example.domain.model.ProduceCategory
 import com.example.domain.model.ProduceGrade
 import com.example.domain.pricing.PricingEngine
+import com.example.domain.util.ImageCompressor
 import com.example.domain.util.KenyaFormatters
 import com.example.ui.theme.BelowCostBg
 import com.example.ui.theme.BelowCostRed
@@ -65,6 +80,7 @@ import com.example.ui.theme.DemoAmberText
 import com.example.ui.theme.FreshGreen
 import com.example.ui.theme.FreshGreenContainer
 import com.example.ui.theme.OnFreshGreenContainer
+import kotlinx.coroutines.launch
 import java.math.BigDecimal
 import java.math.RoundingMode
 
@@ -89,6 +105,7 @@ fun AdminCatalogManagerCard(
         finalSellingPriceKsh: Int,
         shortDescription: String,
         active: Boolean,
+        imageDataUrl: String?,
         onSuccess: () -> Unit,
     ) -> Unit,
     onDeleteProduct: (listingId: String, name: String) -> Unit,
@@ -186,9 +203,22 @@ fun AdminCatalogManagerCard(
                             ) {
                                 Row(
                                     modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    horizontalArrangement = Arrangement.spacedBy(10.dp),
                                     verticalAlignment = Alignment.CenterVertically,
                                 ) {
+                                    val thumbBytes = remember(product.imageDataUrl) {
+                                        ImageCompressor.decodeJpegDataUrl(product.imageDataUrl)
+                                    }
+                                    if (thumbBytes != null) {
+                                        AsyncImage(
+                                            model = thumbBytes,
+                                            contentDescription = product.name,
+                                            contentScale = ContentScale.Crop,
+                                            modifier = Modifier
+                                                .size(52.dp)
+                                                .clip(RoundedCornerShape(8.dp)),
+                                        )
+                                    }
                                     Column(modifier = Modifier.weight(1f)) {
                                         Text(
                                             text = product.name,
@@ -278,7 +308,7 @@ fun AdminCatalogManagerCard(
             defaultTargetMarginPercent = defaultTargetMarginPercent,
             isBusy = isBusy,
             onDismiss = { showEditorDialog = false },
-            onSave = { name, category, grade, unit, stockQty, buyingCost, expenses, spoilage, margin, finalPrice, desc, active ->
+            onSave = { name, category, grade, unit, stockQty, buyingCost, expenses, spoilage, margin, finalPrice, desc, active, imageDataUrl ->
                 onSaveProduct(
                     current?.id,
                     name,
@@ -293,6 +323,7 @@ fun AdminCatalogManagerCard(
                     finalPrice,
                     desc,
                     active,
+                    imageDataUrl,
                 ) {
                     showEditorDialog = false
                 }
@@ -349,49 +380,78 @@ private fun ProductExpensesEditorDialog(
         finalSellingPriceKsh: Int,
         shortDescription: String,
         active: Boolean,
+        imageDataUrl: String?,
     ) -> Unit,
 ) {
-    val initialCat = remember(existingProduct) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val editorKey = existingProduct?.id ?: "__new_product__"
+
+    val initialCat = remember(editorKey) {
         ProduceCategory.entries.firstOrNull { it.name == existingProduct?.category } ?: ProduceCategory.VEGETABLES
     }
-    val initialGrade = remember(existingProduct) {
+    val initialGrade = remember(editorKey) {
         ProduceGrade.entries.firstOrNull { it.name == existingProduct?.grade } ?: ProduceGrade.A
     }
-    val initialUnitBuyCost = remember(existingCostSheet) {
+    val initialUnitBuyCost = remember(editorKey, existingCostSheet?.id) {
         existingCostSheet?.contributions?.firstOrNull()?.unitPriceKsh?.takeIf { it > 0.0 }
             ?.let { formatPlain(it) } ?: ""
     }
 
-    var name by remember(existingProduct) { mutableStateOf(existingProduct?.name.orEmpty()) }
-    var category by remember(existingProduct) { mutableStateOf(initialCat) }
-    var grade by remember(existingProduct) { mutableStateOf(initialGrade) }
-    var unit by remember(existingProduct) { mutableStateOf(existingProduct?.unit ?: "kg") }
-    var stockQty by remember(existingProduct) {
+    var name by rememberSaveable(editorKey) { mutableStateOf(existingProduct?.name.orEmpty()) }
+    var categoryName by rememberSaveable(editorKey) { mutableStateOf(initialCat.name) }
+    var gradeName by rememberSaveable(editorKey) { mutableStateOf(initialGrade.name) }
+    val category = ProduceCategory.entries.firstOrNull { it.name == categoryName } ?: ProduceCategory.VEGETABLES
+    val grade = ProduceGrade.entries.firstOrNull { it.name == gradeName } ?: ProduceGrade.A
+    var unit by rememberSaveable(editorKey) { mutableStateOf(existingProduct?.unit ?: "kg") }
+    var stockQty by rememberSaveable(editorKey) {
         mutableStateOf(
             existingProduct?.availableQuantity?.takeIf { it > 0.0 }?.let { formatPlain(it) } ?: "100"
         )
     }
-    var description by remember(existingProduct) { mutableStateOf(existingProduct?.shortDescription.orEmpty()) }
-    var active by remember(existingProduct) { mutableStateOf(existingProduct?.active ?: true) }
+    var description by rememberSaveable(editorKey) { mutableStateOf(existingProduct?.shortDescription.orEmpty()) }
+    var active by rememberSaveable(editorKey) { mutableStateOf(existingProduct?.active ?: true) }
+    var imageDataUrl by rememberSaveable(editorKey) {
+        mutableStateOf(ImageCompressor.sanitizeJpegDataUrl(existingProduct?.imageDataUrl))
+    }
+    var isCompressingPhoto by remember { mutableStateOf(false) }
 
-    var buyingUnitCost by remember(existingCostSheet) { mutableStateOf(initialUnitBuyCost) }
-    var transport by remember(existingCostSheet) { mutableStateOf(formatPlain(existingCostSheet?.transportKsh ?: 0.0)) }
-    var labour by remember(existingCostSheet) { mutableStateOf(formatPlain(existingCostSheet?.labourKsh ?: 0.0)) }
-    var packaging by remember(existingCostSheet) { mutableStateOf(formatPlain(existingCostSheet?.packagingKsh ?: 0.0)) }
-    var storage by remember(existingCostSheet) { mutableStateOf(formatPlain(existingCostSheet?.storageKsh ?: 0.0)) }
-    var paymentCharges by remember(existingCostSheet) { mutableStateOf(formatPlain(existingCostSheet?.paymentChargesKsh ?: 0.0)) }
-    var otherCost by remember(existingCostSheet) { mutableStateOf(formatPlain(existingCostSheet?.otherKsh ?: 0.0)) }
-    var otherDesc by remember(existingCostSheet) { mutableStateOf(existingCostSheet?.otherDescription.orEmpty()) }
-    var spoilage by remember(existingCostSheet) { mutableStateOf(formatPlain(existingCostSheet?.spoilagePercent ?: 5.0)) }
-    var targetMargin by remember(existingCostSheet, defaultTargetMarginPercent) {
+    var buyingUnitCost by rememberSaveable(editorKey) { mutableStateOf(initialUnitBuyCost) }
+    var transport by rememberSaveable(editorKey) { mutableStateOf(formatPlain(existingCostSheet?.transportKsh ?: 0.0)) }
+    var labour by rememberSaveable(editorKey) { mutableStateOf(formatPlain(existingCostSheet?.labourKsh ?: 0.0)) }
+    var packaging by rememberSaveable(editorKey) { mutableStateOf(formatPlain(existingCostSheet?.packagingKsh ?: 0.0)) }
+    var storage by rememberSaveable(editorKey) { mutableStateOf(formatPlain(existingCostSheet?.storageKsh ?: 0.0)) }
+    var paymentCharges by rememberSaveable(editorKey) { mutableStateOf(formatPlain(existingCostSheet?.paymentChargesKsh ?: 0.0)) }
+    var otherCost by rememberSaveable(editorKey) { mutableStateOf(formatPlain(existingCostSheet?.otherKsh ?: 0.0)) }
+    var otherDesc by rememberSaveable(editorKey) { mutableStateOf(existingCostSheet?.otherDescription.orEmpty()) }
+    var spoilage by rememberSaveable(editorKey) { mutableStateOf(formatPlain(existingCostSheet?.spoilagePercent ?: 5.0)) }
+    var targetMargin by rememberSaveable(editorKey) {
         mutableStateOf(formatPlain(existingCostSheet?.targetMarginPercent ?: defaultTargetMarginPercent))
     }
-    var sellingPriceInput by remember(existingProduct) {
+    var sellingPriceInput by rememberSaveable(editorKey) {
         mutableStateOf(
             existingProduct?.approvedPriceKsh?.takeIf { it > 0L }?.toString().orEmpty()
         )
     }
     var validationError by remember { mutableStateOf<String?>(null) }
+
+    val photoPicker = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.PickVisualMedia(),
+    ) { uri ->
+        if (uri != null) {
+            scope.launch {
+                isCompressingPhoto = true
+                validationError = null
+                val compressed = ImageCompressor.compressUriToJpegDataUrl(context, uri)
+                isCompressingPhoto = false
+                if (compressed != null) {
+                    imageDataUrl = compressed
+                } else {
+                    validationError = "Could not compress this image. Please pick another photo."
+                }
+            }
+        }
+    }
 
     val qtyBd = parseBd(stockQty)
     val unitCostBd = parseBd(buyingUnitCost)
@@ -484,7 +544,7 @@ private fun ProductExpensesEditorDialog(
                         ProduceCategory.entries.forEach { cat ->
                             FilterChip(
                                 selected = category == cat,
-                                onClick = { category = cat },
+                                onClick = { categoryName = cat.name },
                                 label = { Text(categoryLabel(cat.name)) },
                                 modifier = Modifier.heightIn(min = 48.dp),
                             )
@@ -498,7 +558,7 @@ private fun ProductExpensesEditorDialog(
                         ProduceGrade.entries.forEach { g ->
                             FilterChip(
                                 selected = grade == g,
-                                onClick = { grade = g },
+                                onClick = { gradeName = g.name },
                                 label = { Text("Grade ${g.label}") },
                                 modifier = Modifier.heightIn(min = 48.dp),
                             )
@@ -534,6 +594,82 @@ private fun ProductExpensesEditorDialog(
                     maxLines = 3,
                     modifier = Modifier.fillMaxWidth(),
                 )
+
+                // Zero-permission Product Photo Picker & Live Preview
+                Surface(
+                    color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.35f),
+                    shape = MaterialTheme.shapes.small,
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Column(
+                        modifier = Modifier.padding(12.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        Text(
+                            text = "Product Photo (optional)",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.onSurface,
+                        )
+                        val previewBytes = remember(imageDataUrl) {
+                            ImageCompressor.decodeJpegDataUrl(imageDataUrl)
+                        }
+                        if (previewBytes != null) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                modifier = Modifier.fillMaxWidth(),
+                            ) {
+                                AsyncImage(
+                                    model = previewBytes,
+                                    contentDescription = "Selected product photo preview",
+                                    contentScale = ContentScale.Crop,
+                                    modifier = Modifier
+                                        .size(64.dp)
+                                        .clip(RoundedCornerShape(8.dp)),
+                                )
+                                Text(
+                                    text = "Photo ready — compressed for fast upload",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = FreshGreen,
+                                    modifier = Modifier.weight(1f),
+                                )
+                                IconButton(
+                                    onClick = { imageDataUrl = null },
+                                    modifier = Modifier.testTag("product_editor_remove_photo_button"),
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Close,
+                                        contentDescription = "Remove product photo",
+                                        tint = BelowCostRed,
+                                    )
+                                }
+                            }
+                        }
+                        OutlinedButton(
+                            onClick = {
+                                photoPicker.launch(
+                                    PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+                                )
+                            },
+                            enabled = !isBusy && !isCompressingPhoto,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .heightIn(min = 48.dp)
+                                .testTag("product_editor_add_photo_button"),
+                        ) {
+                            if (isCompressingPhoto) {
+                                CircularProgressIndicator(strokeWidth = 2.dp, modifier = Modifier.size(18.dp))
+                                Spacer(Modifier.width(8.dp))
+                                Text("Optimizing photo...")
+                            } else {
+                                Icon(Icons.Rounded.AddPhotoAlternate, contentDescription = null, modifier = Modifier.size(18.dp))
+                                Spacer(Modifier.width(8.dp))
+                                Text(if (previewBytes != null) "Change Photo" else "Add Product Photo")
+                            }
+                        }
+                    }
+                }
 
                 Row(
                     modifier = Modifier.fillMaxWidth(),
@@ -721,10 +857,11 @@ private fun ProductExpensesEditorDialog(
                                     priceVal,
                                     description.trim(),
                                     active,
+                                    imageDataUrl,
                                 )
                             }
                         },
-                        enabled = !isBusy,
+                        enabled = !isBusy && !isCompressingPhoto,
                         modifier = Modifier
                             .weight(1f)
                             .heightIn(min = 48.dp)
