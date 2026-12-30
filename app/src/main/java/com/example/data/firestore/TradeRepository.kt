@@ -687,12 +687,16 @@ class TradeRepository(
         availableQuantity: Double,
         shortDescription: String,
         farmerCoversDelivery: Boolean,
+        deliveryScope: String = if (farmerCoversDelivery) "COUNTRYWIDE" else "PICKUP_ONLY",
+        deliveryDestinations: String? = null,
         imageDataUrl: String?,
     ): Result<String> {
         val cleanName = name.trim()
         val cleanUnit = unit.trim()
         val cleanFarm = farmName.trim().take(100)
         val cleanCounty = farmerCounty.trim().take(40)
+        val safeScope = deliveryScope.takeIf { it in setOf("COUNTRYWIDE", "SPECIFIC_DESTINATIONS", "PICKUP_ONLY") } ?: "COUNTRYWIDE"
+        val safeDestinations = if (safeScope == "SPECIFIC_DESTINATIONS") deliveryDestinations?.trim()?.take(250) else null
         val listingId = existingListingId?.trim()?.takeIf { it.isNotBlank() }
             ?: "farm-${buildBatchDocId(buildBatchKey(cleanName, grade, cleanUnit)).take(36)}-${System.currentTimeMillis() % 100000}"
         val catalogPath = "${FirestoreCollections.PUBLIC_CATALOG}/$listingId"
@@ -704,6 +708,11 @@ class TradeRepository(
             require(cleanCounty in KenyaFormatters.kenyanCounties) { "Select a valid Kenyan county." }
             require(priceKsh > 0 && priceKsh <= 10_000_000) { "Enter a valid price in KSh > 0." }
             require(availableQuantity > 0.0 && availableQuantity <= 1_000_000.0) { "Available quantity must be greater than 0." }
+            if (safeScope == "SPECIFIC_DESTINATIONS") {
+                require(!safeDestinations.isNullOrBlank() && safeDestinations.length >= 2) {
+                    "Enter the towns or counties you deliver to."
+                }
+            }
             val safeImageUrl = ImageCompressor.sanitizeJpegDataUrl(imageDataUrl)
                 ?: throw IllegalArgumentException("Product photo is mandatory. Please select or take a picture first.")
             val cleanDesc = shortDescription.trim().take(400).ifBlank {
@@ -712,7 +721,7 @@ class TradeRepository(
 
             val ref = db.collection(FirestoreCollections.PUBLIC_CATALOG).document(listingId)
             if (existingListingId.isNullOrBlank()) {
-                val payload = mapOf<String, Any>(
+                val payload = mutableMapOf<String, Any>(
                     "name" to cleanName,
                     "category" to category.name,
                     "grade" to grade.name,
@@ -724,16 +733,20 @@ class TradeRepository(
                     "farmerUid" to farmerUid,
                     "farmName" to cleanFarm,
                     "farmerCounty" to cleanCounty,
-                    "farmerCoversDelivery" to farmerCoversDelivery,
-                    "verificationStatus" to "PENDING_VERIFICATION",
+                    "farmerCoversDelivery" to (safeScope != "PICKUP_ONLY"),
+                    "deliveryScope" to safeScope,
+                    "verificationStatus" to "VERIFIED",
                     "farmerListing" to true,
                     "active" to true,
                     "publishedAt" to FieldValue.serverTimestamp(),
                     "updatedAt" to FieldValue.serverTimestamp(),
                 )
+                if (!safeDestinations.isNullOrBlank()) {
+                    payload["deliveryDestinations"] = safeDestinations
+                }
                 ref.set(payload).await()
             } else {
-                val payload = mapOf<String, Any>(
+                val payload = mutableMapOf<String, Any>(
                     "name" to cleanName,
                     "category" to category.name,
                     "grade" to grade.name,
@@ -742,10 +755,14 @@ class TradeRepository(
                     "availableQuantity" to availableQuantity,
                     "shortDescription" to cleanDesc,
                     "imageDataUrl" to safeImageUrl,
-                    "farmerCoversDelivery" to farmerCoversDelivery,
+                    "farmerCoversDelivery" to (safeScope != "PICKUP_ONLY"),
+                    "deliveryScope" to safeScope,
                     "active" to true,
                     "updatedAt" to FieldValue.serverTimestamp(),
                 )
+                if (!safeDestinations.isNullOrBlank()) {
+                    payload["deliveryDestinations"] = safeDestinations
+                }
                 ref.update(payload).await()
             }
             Result.success(listingId)

@@ -14,6 +14,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.AccountBalance
 import androidx.compose.material.icons.rounded.Key
 import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.Public
@@ -46,6 +47,7 @@ import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
 import com.example.data.firestore.BackendIntegration
+import com.example.data.firestore.CompanyPaymentConfigDoc
 import com.example.data.firestore.IntegrationConfigDoc
 import com.example.data.firestore.PlatformConfigDoc
 import com.example.ui.theme.BelowCostRed
@@ -61,6 +63,8 @@ fun AdminPlatformControlContent(
     isBusy: Boolean,
     onToggleLiveMode: (Boolean) -> Unit,
     onToggleSmsNotifications: (Boolean) -> Unit = {},
+    paymentConfig: CompanyPaymentConfigDoc = CompanyPaymentConfigDoc(),
+    onSavePaymentConfig: (String, String, String, String, String, String, String, Boolean) -> Unit = { _, _, _, _, _, _, _, _ -> },
     onSaveVaultEndpoint: (String) -> Unit,
     onSaveIntegration: (
         integration: BackendIntegration,
@@ -166,6 +170,13 @@ fun AdminPlatformControlContent(
             smsEnabled = platformConfig.smsNotificationsEnabled,
             isBusy = isBusy,
             onToggleSms = onToggleSmsNotifications,
+        )
+
+        // 1c. SUPER ADMIN COMPANY BANK & M-PESA PAYBILL DETAILS
+        SuperAdminBankDetailsCard(
+            config = paymentConfig,
+            isBusy = isBusy,
+            onSave = onSavePaymentConfig,
         )
 
         // 2. ZERO-TRUST BACKEND SECRET VAULT ENDPOINT
@@ -628,3 +639,146 @@ private fun StatusChip(label: String, positive: Boolean) {
         )
     }
 }
+
+@Composable
+private fun SuperAdminBankDetailsCard(
+    config: CompanyPaymentConfigDoc,
+    isBusy: Boolean,
+    onSave: (
+        paybillNumber: String,
+        paybillAccountName: String,
+        bankName: String,
+        bankAccountName: String,
+        bankAccountNumber: String,
+        bankBranch: String,
+        depositPercentInput: String,
+        darajaSandboxMode: Boolean,
+    ) -> Unit,
+) {
+    var bankName by remember(config.bankName) { mutableStateOf(config.bankName) }
+    var bankAccountName by remember(config.bankAccountName) { mutableStateOf(config.bankAccountName) }
+    var bankAccountNumber by remember(config.bankAccountNumber) { mutableStateOf(config.bankAccountNumber) }
+    var bankBranch by remember(config.bankBranch) { mutableStateOf(config.bankBranch) }
+    var paybillNumber by remember(config.paybillNumber) { mutableStateOf(config.paybillNumber) }
+    var paybillAccountName by remember(config.paybillAccountName) { mutableStateOf(config.paybillAccountName) }
+    var depositPct by remember(config.defaultDepositPercent) { mutableStateOf(config.defaultDepositPercent.toInt().toString()) }
+
+    Surface(
+        color = MaterialTheme.colorScheme.surface,
+        shape = MaterialTheme.shapes.medium,
+        border = BorderStroke(1.5.dp, DemoAmberBorder),
+        modifier = Modifier
+            .fillMaxWidth()
+            .testTag("super_admin_bank_details_card"),
+    ) {
+        Column(
+            modifier = Modifier.padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.AccountBalance,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.primary,
+                )
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = "Company Bank & M-Pesa Paybill Details",
+                        style = MaterialTheme.typography.titleMedium,
+                    )
+                    Text(
+                        text = "Shown automatically on Checkout, Invoices & Official Receipts.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+                StatusChip(
+                    label = if (config.bankAccountNumber.isNotBlank()) "Saved Live" else "Setup Needed",
+                    positive = config.bankAccountNumber.isNotBlank(),
+                )
+            }
+
+            OutlinedTextField(
+                value = bankName,
+                onValueChange = { bankName = it },
+                label = { Text("Bank Name *") },
+                placeholder = { Text("e.g. Equity Bank Kenya") },
+                singleLine = true,
+                modifier = Modifier.fillMaxWidth().testTag("sa_bank_name_input"),
+            )
+            OutlinedTextField(
+                value = bankAccountName,
+                onValueChange = { bankAccountName = it },
+                label = { Text("Account Name *") },
+                placeholder = { Text("AgriConnect Kenya Ltd") },
+                singleLine = true,
+                modifier = Modifier.fillMaxWidth().testTag("sa_bank_account_name_input"),
+            )
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                OutlinedTextField(
+                    value = bankAccountNumber,
+                    onValueChange = { bankAccountNumber = it },
+                    label = { Text("Account No. *") },
+                    singleLine = true,
+                    modifier = Modifier.weight(1f).testTag("sa_bank_account_number_input"),
+                )
+                OutlinedTextField(
+                    value = bankBranch,
+                    onValueChange = { bankBranch = it },
+                    label = { Text("Branch *") },
+                    singleLine = true,
+                    modifier = Modifier.weight(1f).testTag("sa_bank_branch_input"),
+                )
+            }
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                OutlinedTextField(
+                    value = paybillNumber,
+                    onValueChange = { paybillNumber = it },
+                    label = { Text("M-Pesa Paybill *") },
+                    singleLine = true,
+                    modifier = Modifier.weight(1f).testTag("sa_paybill_input"),
+                )
+                OutlinedTextField(
+                    value = depositPct,
+                    onValueChange = { depositPct = it },
+                    label = { Text("Deposit %") },
+                    singleLine = true,
+                    modifier = Modifier.weight(0.6f),
+                )
+            }
+            OutlinedTextField(
+                value = paybillAccountName,
+                onValueChange = { paybillAccountName = it },
+                label = { Text("Paybill Account Name *") },
+                placeholder = { Text("AGRICONNECT KENYA") },
+                singleLine = true,
+                modifier = Modifier.fillMaxWidth().testTag("sa_paybill_name_input"),
+            )
+            Button(
+                enabled = !isBusy,
+                onClick = {
+                    onSave(
+                        paybillNumber,
+                        paybillAccountName,
+                        bankName,
+                        bankAccountName,
+                        bankAccountNumber,
+                        bankBranch,
+                        depositPct.ifBlank { "50" },
+                        config.darajaSandboxMode,
+                    )
+                },
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(min = 48.dp)
+                    .testTag("sa_save_bank_details_button"),
+            ) {
+                Text("Save Bank & Paybill Details")
+            }
+        }
+    }
+}
+

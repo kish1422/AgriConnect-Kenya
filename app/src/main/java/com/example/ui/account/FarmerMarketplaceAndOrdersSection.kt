@@ -85,7 +85,8 @@ fun FarmerDirectListingCard(
         priceKsh: Int,
         quantity: Double,
         shortDescription: String,
-        farmerCoversDelivery: Boolean,
+        deliveryScope: String,
+        deliveryDestinations: String?,
         imageDataUrl: String?,
     ) -> Unit,
     onOpenGuides: () -> Unit,
@@ -99,7 +100,8 @@ fun FarmerDirectListingCard(
     var priceText by rememberSaveable { mutableStateOf("") }
     var qtyText by rememberSaveable { mutableStateOf("") }
     var description by rememberSaveable { mutableStateOf("") }
-    var farmerCoversDelivery by rememberSaveable { mutableStateOf(false) }
+    var deliveryScope by rememberSaveable { mutableStateOf("COUNTRYWIDE") }
+    var deliveryDestinations by rememberSaveable { mutableStateOf("") }
     var imageDataUrl by rememberSaveable { mutableStateOf<String?>(null) }
     var photoError by remember { mutableStateOf<String?>(null) }
     var isProcessingPhoto by remember { mutableStateOf(false) }
@@ -156,8 +158,8 @@ fun FarmerDirectListingCard(
             modifier = Modifier.fillMaxWidth(),
         ) {
             Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                Text("List Produce Directly on Marketplace", style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold), color = MaterialTheme.colorScheme.primary)
-                Text("Farm shown publicly: ${farmerProfile.farmName} (${farmerProfile.county}). Your phone, email & ID stay strictly private.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Text("Publish Product Directly Live", style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold), color = MaterialTheme.colorScheme.primary)
+                Text("Verified farmers publish immediately live with no waiting for admin approval. Shown publicly under ${farmerProfile.farmName} (${farmerProfile.county}).", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
 
                 // MANDATORY Picture Upload
                 OutlinedButton(
@@ -263,32 +265,44 @@ fun FarmerDirectListingCard(
                     shape = RoundedCornerShape(10.dp),
                     modifier = Modifier.fillMaxWidth(),
                 ) {
-                    Row(
+                    Column(
                         modifier = Modifier.padding(12.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
                         Row(
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(8.dp),
-                            modifier = Modifier.weight(1f),
                         ) {
                             Icon(Icons.Rounded.LocalShipping, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
-                            Column {
-                                Text("I cater for delivery", style = MaterialTheme.typography.labelLarge)
-                                Text(
-                                    if (farmerCoversDelivery) "Buyers see FREE delivery from your farm."
-                                    else "System charges buyers automated distance & weight delivery.",
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            Text("Delivery Coverage", style = MaterialTheme.typography.labelLarge)
+                        }
+                        Row(
+                            modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            listOf(
+                                "COUNTRYWIDE" to "Countrywide",
+                                "SPECIFIC_DESTINATIONS" to "Specific Destinations",
+                                "PICKUP_ONLY" to "Pickup Only",
+                            ).forEach { (key, label) ->
+                                FilterChip(
+                                    selected = deliveryScope == key,
+                                    onClick = { deliveryScope = key },
+                                    label = { Text(label) },
+                                    modifier = Modifier.heightIn(min = 48.dp),
                                 )
                             }
                         }
-                        Switch(
-                            checked = farmerCoversDelivery,
-                            onCheckedChange = { farmerCoversDelivery = it },
-                            modifier = Modifier.testTag("farmer_covers_delivery_switch"),
-                        )
+                        if (deliveryScope == "SPECIFIC_DESTINATIONS") {
+                            OutlinedTextField(
+                                value = deliveryDestinations,
+                                onValueChange = { deliveryDestinations = it },
+                                label = { Text("Towns / Counties you deliver to") },
+                                placeholder = { Text("e.g. Nairobi, Kiambu, Nakuru") },
+                                singleLine = true,
+                                modifier = Modifier.fillMaxWidth().testTag("farmer_delivery_destinations_input"),
+                            )
+                        }
                     }
                 }
 
@@ -311,13 +325,14 @@ fun FarmerDirectListingCard(
                             price,
                             qty,
                             description,
-                            farmerCoversDelivery,
+                            deliveryScope,
+                            deliveryDestinations.trim().takeIf { deliveryScope == "SPECIFIC_DESTINATIONS" && it.isNotBlank() },
                             imageDataUrl,
                         )
                     },
                     modifier = Modifier.fillMaxWidth().heightIn(min = 50.dp).testTag("farmer_direct_publish_button"),
                 ) {
-                    Text(if (imageDataUrl == null) "Upload Photo First to Publish" else "Publish Product Live")
+                    Text(if (imageDataUrl == null) "Upload Photo First to Publish" else "Publish Live Immediately")
                 }
             }
         }
@@ -334,10 +349,19 @@ fun FarmerDirectListingCard(
                     Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                         Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                             Text("${item.name} (Grade ${item.grade})", style = MaterialTheme.typography.titleSmall)
-                            Text(item.verificationStatus.replace("_", " "), style = MaterialTheme.typography.labelSmall, color = if (item.verificationStatus == "VERIFIED") FreshGreen else DemoAmberText)
+                            Text(
+                                if (item.verificationStatus == "SUSPENDED") "SUSPENDED" else "LIVE • VERIFIED",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = if (item.verificationStatus == "SUSPENDED") BelowCostRed else FreshGreen,
+                            )
                         }
                         Text("KSh ${KenyaFormatters.formatWholeKsh(item.approvedPriceKsh.toInt())} / ${item.unit} • Qty: ${KenyaFormatters.formatQuantity(item.availableQuantity)}", style = MaterialTheme.typography.bodySmall)
-                        Text(if (item.farmerCoversDelivery) "Delivery: Covered by you" else "Delivery: Paid by buyer", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        val coverageText = when (item.deliveryScope) {
+                            "COUNTRYWIDE" -> "Delivers Countrywide"
+                            "SPECIFIC_DESTINATIONS" -> "Delivers to: ${item.deliveryDestinations.orEmpty().ifBlank { "Specified areas" }}"
+                            else -> "Farm Pickup Only"
+                        }
+                        Text(coverageText, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
                 }
             }
@@ -409,8 +433,8 @@ fun FarmerOrdersSection(
                     }
                     HorizontalDivider()
                     Text(
-                        if (alloc.farmerCoversDelivery) "Delivery: YOU handle delivery to ${alloc.deliveryCounty} (~${alloc.distanceKm} km)"
-                        else "Delivery: Buyer pays KSh ${KenyaFormatters.formatWholeKsh(alloc.deliveryFeeKsh.toInt())} (${alloc.deliveryCounty}, ~${alloc.distanceKm} km)",
+                        if (alloc.farmerCoversDelivery) "Delivery: Farm delivers to ${alloc.deliveryCounty}"
+                        else "Delivery: Farm pickup / arrange directly (${alloc.deliveryCounty})",
                         style = MaterialTheme.typography.labelMedium,
                         color = MaterialTheme.colorScheme.primary,
                     )

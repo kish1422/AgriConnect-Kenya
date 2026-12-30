@@ -42,7 +42,7 @@ export function answerFarmingQuestion(rawQuestion) {
     return "Dry maize off the ground on clean tarpaulins until moisture hits 13.5% or below, then seal in hermetic (PICS) bags on raised pallets to prevent mould, aflatoxin, and weevils.";
   }
   if (q.includes("deliver") || q.includes("transport") || q.includes("fee") || q.includes("shipping")) {
-    return "Delivery fees are calculated automatically: if the farmer covers delivery, buyers pay KSh 0. Otherwise short distances charge at least KSh 100 per 2.5 km (for loads up to 90 kg), tapered over longer inter-county trips, with a 5% bulk discount per extra 90 kg load (capped at 35%).";
+    return "AgriConnect charges zero delivery fee on checkout. Each verified product clearly shows whether the farmer delivers countrywide, to specific destinations, or offers farm pickup only.";
   }
   if (q.includes("commission") || q.includes("tax") || q.includes("return") || q.includes("invoice")) {
     return `AgriConnect charges a ${PLATFORM_COMMISSION_PERCENT}% commission on every completed farmer order. Farmers download Settlement Invoices after accepting orders and file their own tax returns. Buyers get the full Order Invoice automatically once all farmers accept.`;
@@ -105,7 +105,7 @@ export function parseOrderBotInput(rawMessage, catalog, destCounty = "Nairobi") 
     matched,
     county: matchedCounty,
     quote: calc,
-    reply: `Found ${summary} for ${matchedCounty}. Subtotal KSh ${formatKsh(calc.itemsSubtotalKsh)} + Delivery KSh ${formatKsh(calc.totalBuyerDeliveryFeeKsh)} = Total KSh ${formatKsh(calc.grandTotalKsh)}.`,
+    reply: `Found ${summary} for ${matchedCounty}. Total KSh ${formatKsh(calc.grandTotalKsh)} (zero platform delivery fee).`,
   };
 }
 
@@ -148,7 +148,7 @@ export function renderOrderBotModalHtml(state) {
               .join("")}
             ${
               bot.quote
-                ? `<p class="small bold">Delivery: KSh ${formatKsh(bot.quote.totalBuyerDeliveryFeeKsh)} · Total: KSh ${formatKsh(bot.quote.grandTotalKsh)}</p>`
+                ? `<p class="small bold">Total: KSh ${formatKsh(bot.quote.grandTotalKsh)} · Zero delivery fee</p>`
                 : ""
             }
             <button type="button" class="btn btn-primary btn-sm" data-action="bot-send-to-cart">Add to Cart &amp; Checkout</button>
@@ -231,7 +231,7 @@ export function renderBuyerOrderDetailModalHtml(order, state) {
           <span class="small bold">${escapeHtml(a.farmName)} (${escapeHtml(a.originCounty)})</span>
           <span class="badge ${a.status === "ACCEPTED" || a.status === "COMPLETED" ? "badge-green" : a.status === "REFUSED" || a.status === "BUYER_CANCELLED" ? "badge-red" : "badge-amber"}">${escapeHtml(a.status.replace(/_/g, " "))}</span>
         </div>
-        <p class="small muted">${a.farmerCoversDelivery ? "Delivery covered by farmer" : `Buyer pays delivery KSh ${formatKsh(a.deliveryFeeKsh)} (~${a.distanceKm} km)`}</p>
+        <p class="small muted">${a.farmerCoversDelivery ? "Farmer offers delivery" : "Farm pickup / arrange directly with farmer"}</p>
         ${
           a.status === "REFUSED"
             ? `<p class="small danger-text">Declined: ${escapeHtml(a.refusalReason || "Out of stock")}</p>
@@ -256,7 +256,7 @@ export function renderBuyerOrderDetailModalHtml(order, state) {
 
         <div class="card-subtle stack" style="gap: 4px;">
           <p class="small">Items Subtotal: <strong>KSh ${formatKsh(order.itemsSubtotalKsh ?? order.totalKsh)}</strong></p>
-          <p class="small">Automated Delivery Fee: <strong>KSh ${formatKsh(order.deliveryFeeKsh || 0)}</strong></p>
+          <p class="small">Platform Delivery Fee: <strong>KSh 0 (Arranged per farm coverage)</strong></p>
           <p class="bold" style="color: var(--forest);">Grand Total: KSh ${formatKsh(order.totalKsh)} · Balance Due: KSh ${formatKsh(balance)}</p>
         </div>
 
@@ -316,9 +316,101 @@ export function renderBuyerOrderDetailModalHtml(order, state) {
   `;
 }
 
-export function openPrintableDocument({ title, subtitle, lines, footerNote }) {
-  const win = window.open("", "_blank", "width=760,height=680");
+export function openPrintableDocument({
+  title,
+  docType = "OFFICIAL DOCUMENT",
+  docNumber = "",
+  statusLabel = "",
+  statusTone = "green",
+  subtitle = "",
+  leftMeta = [],
+  rightMeta = [],
+  lines = [],
+  totals = [],
+  commissionBox = null,
+  paymentConfig = null,
+  footerNote = "",
+}) {
+  const win = window.open("", "_blank", "width=860,height=780");
   if (!win) return;
+  const logoUrl = `${window.location.origin}/assets/logo.jpg`;
+  const issuedDate = new Date().toLocaleDateString("en-KE", {
+    year: "numeric",
+    month: "long",
+    day: "numeric",
+  });
+  const pillColors =
+    statusTone === "gold"
+      ? { bg: "#FFF4D1", fg: "#7A5800", border: "#D4A017" }
+      : statusTone === "red"
+        ? { bg: "#FDE8E8", fg: "#9B1C1C", border: "#E05252" }
+        : { bg: "#E6F4EC", fg: "#1B4332", border: "#2D6A4F" };
+
+  const metaHtml =
+    leftMeta.length || rightMeta.length
+      ? `
+      <div class="meta-grid">
+        <div class="meta-card">
+          ${leftMeta.map(([k, v]) => `<div class="meta-row"><span class="meta-k">${escapeHtml(k)}</span><span class="meta-v">${escapeHtml(v)}</span></div>`).join("")}
+        </div>
+        <div class="meta-card">
+          ${rightMeta.map(([k, v]) => `<div class="meta-row"><span class="meta-k">${escapeHtml(k)}</span><span class="meta-v">${escapeHtml(v)}</span></div>`).join("")}
+        </div>
+      </div>`
+      : "";
+
+  const rowsHtml = lines
+    .map(
+      ([k, v], idx) =>
+        `<tr class="${idx % 2 === 1 ? "zebra" : ""}"><td>${escapeHtml(k)}</td><td class="num">${escapeHtml(v)}</td></tr>`
+    )
+    .join("");
+
+  const totalsHtml = totals.length
+    ? `
+      <div class="totals-wrap">
+        <div class="totals-box">
+          ${totals
+            .map(([k, v, emphasis]) =>
+              emphasis
+                ? `<div class="total-row total-grand"><span>${escapeHtml(k)}</span><span>${escapeHtml(v)}</span></div>`
+                : `<div class="total-row"><span>${escapeHtml(k)}</span><span>${escapeHtml(v)}</span></div>`
+            )
+            .join("")}
+        </div>
+      </div>`
+    : "";
+
+  const commissionHtml = commissionBox
+    ? `
+      <div class="commission-box">
+        <div class="box-title">FARMER SETTLEMENT &amp; COMMISSION BREAKDOWN</div>
+        ${commissionBox.map(([k, v, bold]) => `<div class="pay-row ${bold ? "pay-bold" : ""}"><span>${escapeHtml(k)}</span><span>${escapeHtml(v)}</span></div>`).join("")}
+      </div>`
+    : "";
+
+  const hasPayInfo =
+    paymentConfig &&
+    (paymentConfig.paybillNumber || paymentConfig.bankAccountNumber || paymentConfig.bankName);
+  const payBoxHtml = hasPayInfo
+    ? `
+      <div class="pay-box">
+        <div class="box-title">OFFICIAL PAYMENT DETAILS</div>
+        <div class="pay-grid">
+          ${
+            paymentConfig.paybillNumber
+              ? `<div><strong>M-Pesa Paybill:</strong> ${escapeHtml(paymentConfig.paybillNumber)}<br/><strong>Account Name:</strong> ${escapeHtml(paymentConfig.paybillAccountName || "AgriConnect Kenya")}<br/><strong>Reference:</strong> ${escapeHtml(docNumber || "Order ID")}</div>`
+              : ""
+          }
+          ${
+            paymentConfig.bankAccountNumber
+              ? `<div><strong>Bank:</strong> ${escapeHtml(paymentConfig.bankName || "")} (${escapeHtml(paymentConfig.bankBranch || "")})<br/><strong>Account Name:</strong> ${escapeHtml(paymentConfig.bankAccountName || "")}<br/><strong>Account No:</strong> ${escapeHtml(paymentConfig.bankAccountNumber)}</div>`
+              : ""
+          }
+        </div>
+      </div>`
+    : "";
+
   win.document.write(`
     <!doctype html>
     <html>
@@ -326,20 +418,188 @@ export function openPrintableDocument({ title, subtitle, lines, footerNote }) {
         <meta charset="utf-8" />
         <title>${escapeHtml(title)}</title>
         <style>
-          body { font-family: system-ui, -apple-system, sans-serif; padding: 32px; color: #1a281d; }
-          h1 { margin: 0 0 4px; color: #1f5f35; }
-          .sub { color: #556; margin-bottom: 18px; }
-          table { width: 100%; border-collapse: collapse; margin: 16px 0; }
-          td { padding: 8px 6px; border-bottom: 1px solid #ddd; font-size: 14px; }
-          .note { margin-top: 24px; padding: 12px; background: #fff8e6; border: 1px solid #e6c675; font-size: 12px; }
+          @page { size: A4; margin: 0; }
+          * { box-sizing: border-box; }
+          body {
+            margin: 0;
+            font-family: "Segoe UI", system-ui, -apple-system, Roboto, sans-serif;
+            background: #F4F7F4;
+            color: #16261B;
+            -webkit-print-color-adjust: exact;
+            print-color-adjust: exact;
+          }
+          .sheet {
+            max-width: 820px;
+            margin: 20px auto;
+            background: #FFFFFF;
+            box-shadow: 0 10px 30px rgba(27, 67, 50, 0.14);
+            overflow: hidden;
+            border-radius: 8px;
+          }
+          .coverhead {
+            background: linear-gradient(135deg, #1B4332 0%, #245C3E 65%, #163727 100%);
+            color: #FFFFFF;
+            padding: 28px 34px 24px;
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            gap: 20px;
+          }
+          .brand { display: flex; align-items: center; gap: 14px; }
+          .brand-logo {
+            width: 58px;
+            height: 58px;
+            border-radius: 12px;
+            object-fit: cover;
+            border: 2px solid #D4A017;
+            background: #FFFFFF;
+          }
+          .brand h1 { margin: 0; font-size: 23px; letter-spacing: 0.4px; font-weight: 800; }
+          .brand-tag { margin: 3px 0 0; font-size: 12px; color: #D8EBD9; letter-spacing: 0.3px; }
+          .doc-badge { text-align: right; }
+          .doc-type {
+            display: inline-block;
+            background: #D4A017;
+            color: #16261B;
+            font-weight: 800;
+            font-size: 11px;
+            letter-spacing: 1px;
+            padding: 6px 14px;
+            border-radius: 999px;
+            text-transform: uppercase;
+          }
+          .doc-num { margin: 8px 0 2px; font-size: 15px; font-weight: 700; color: #FFFFFF; }
+          .doc-date { font-size: 11px; color: #D8EBD9; }
+          .gold-bar { height: 6px; background: linear-gradient(90deg, #D4A017, #F1C954, #B68810); }
+          .body { padding: 26px 34px 28px; }
+          .title-row { display: flex; justify-content: space-between; align-items: center; margin-bottom: 16px; gap: 12px; flex-wrap: wrap; }
+          .doc-title { margin: 0; font-size: 20px; color: #1B4332; }
+          .sub { font-size: 12.5px; color: #526356; margin: 2px 0 0; }
+          .status-pill {
+            padding: 5px 14px;
+            border-radius: 999px;
+            font-size: 11px;
+            font-weight: 800;
+            letter-spacing: 0.6px;
+            text-transform: uppercase;
+            background: ${pillColors.bg};
+            color: ${pillColors.fg};
+            border: 1px solid ${pillColors.border};
+          }
+          .meta-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; margin-bottom: 20px; }
+          .meta-card {
+            background: #F4F9F5;
+            border: 1px solid #D5E5D9;
+            border-left: 4px solid #1B4332;
+            border-radius: 8px;
+            padding: 12px 14px;
+          }
+          .meta-row { display: flex; justify-content: space-between; gap: 8px; font-size: 12.5px; padding: 3px 0; }
+          .meta-k { color: #526356; font-weight: 600; }
+          .meta-v { color: #16261B; font-weight: 700; text-align: right; }
+          table { width: 100%; border-collapse: collapse; margin: 8px 0 18px; border: 1px solid #D5E5D9; border-radius: 8px; overflow: hidden; }
+          thead th {
+            background: #1B4332;
+            color: #FFFFFF;
+            text-align: left;
+            font-size: 11.5px;
+            letter-spacing: 0.5px;
+            text-transform: uppercase;
+            padding: 11px 14px;
+          }
+          thead th.num { text-align: right; }
+          tbody td { padding: 11px 14px; font-size: 13px; border-bottom: 1px solid #E6EFE8; }
+          tbody tr.zebra td { background: #F8FBF9; }
+          tbody td.num { text-align: right; font-weight: 700; white-space: nowrap; }
+          .totals-wrap { display: flex; justify-content: flex-end; margin-bottom: 18px; }
+          .totals-box { width: 320px; background: #F4F9F5; border: 1px solid #C8DEC9; border-radius: 8px; overflow: hidden; }
+          .total-row { display: flex; justify-content: space-between; padding: 9px 14px; font-size: 13px; border-bottom: 1px solid #DCE9DF; }
+          .total-grand { background: #1B4332; color: #FFFFFF; font-weight: 800; font-size: 15px; border-bottom: none; padding: 12px 14px; }
+          .pay-box, .commission-box {
+            border-radius: 8px;
+            padding: 14px 16px;
+            margin-bottom: 14px;
+            font-size: 12.5px;
+            line-height: 1.6;
+          }
+          .pay-box { background: #FFFCF0; border: 1px solid #E5C86A; border-left: 4px solid #D4A017; }
+          .commission-box { background: #F2F7F4; border: 1px solid #C3DAC9; border-left: 4px solid #1B4332; }
+          .box-title { font-size: 11px; font-weight: 800; letter-spacing: 0.8px; color: #1B4332; margin-bottom: 6px; }
+          .pay-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; }
+          .pay-row { display: flex; justify-content: space-between; padding: 3px 0; }
+          .pay-bold { font-weight: 800; color: #1B4332; border-top: 1px solid #C3DAC9; margin-top: 5px; padding-top: 6px; font-size: 14px; }
+          .sig-row { display: flex; justify-content: space-between; margin: 26px 0 14px; gap: 40px; }
+          .sig-box { flex: 1; border-top: 1.5px solid #9EB3A3; padding-top: 6px; font-size: 11.5px; color: #526356; }
+          .footer {
+            background: #EFF5F0;
+            border-top: 2px solid #D4A017;
+            padding: 14px 34px;
+            font-size: 11px;
+            color: #465A4C;
+            display: flex;
+            justify-content: space-between;
+            gap: 12px;
+            flex-wrap: wrap;
+          }
+          .print-bar { text-align: center; padding: 12px; }
+          .print-btn {
+            background: #1B4332; color: #FFFFFF; border: none; padding: 10px 22px;
+            border-radius: 999px; font-weight: 700; cursor: pointer; font-size: 13px;
+          }
+          @media print {
+            body { background: #FFFFFF; }
+            .sheet { margin: 0; border-radius: 0; box-shadow: none; max-width: 100%; }
+            .print-bar { display: none; }
+          }
         </style>
       </head>
       <body>
-        <h1>${escapeHtml(title)}</h1>
-        <div class="sub">${escapeHtml(subtitle)}</div>
-        <table>${lines.map(([k, v]) => `<tr><td><strong>${escapeHtml(k)}</strong></td><td style="text-align:right;">${escapeHtml(v)}</td></tr>`).join("")}</table>
-        <div class="note">${escapeHtml(footerNote || "NOT AN eTIMS TAX INVOICE — Keep for records & tax return filing.")}</div>
-        <script>window.onload = function() { window.print(); };</script>
+        <div class="sheet">
+          <div class="coverhead">
+            <div class="brand">
+              <img src="${escapeHtml(logoUrl)}" alt="AgriConnect Kenya" class="brand-logo" onerror="this.style.display='none'" />
+              <div>
+                <h1>AgriConnect Kenya</h1>
+                <p class="brand-tag">Connecting Farmers. Empowering Markets. · Nairobi, Kenya</p>
+              </div>
+            </div>
+            <div class="doc-badge">
+              <span class="doc-type">${escapeHtml(docType)}</span>
+              ${docNumber ? `<div class="doc-num">${escapeHtml(docNumber)}</div>` : ""}
+              <div class="doc-date">Issued: ${escapeHtml(issuedDate)}</div>
+            </div>
+          </div>
+          <div class="gold-bar"></div>
+          <div class="body">
+            <div class="title-row">
+              <div>
+                <h2 class="doc-title">${escapeHtml(title)}</h2>
+                ${subtitle ? `<p class="sub">${escapeHtml(subtitle)}</p>` : ""}
+              </div>
+              ${statusLabel ? `<span class="status-pill">${escapeHtml(statusLabel)}</span>` : ""}
+            </div>
+            ${metaHtml}
+            <table>
+              <thead><tr><th>Description</th><th class="num">Amount / Value</th></tr></thead>
+              <tbody>${rowsHtml}</tbody>
+            </table>
+            ${totalsHtml}
+            ${commissionHtml}
+            ${payBoxHtml}
+            <div class="sig-row">
+              <div class="sig-box">Authorized Signature / Stamp — AgriConnect Kenya Ltd</div>
+              <div class="sig-box">Received &amp; Verified By (Name, Date &amp; Signature)</div>
+            </div>
+          </div>
+          <div class="footer">
+            <span>${escapeHtml(footerNote || "NOT AN eTIMS TAX INVOICE — Retain for accounting & annual tax return records.")}</span>
+            <span><strong>AgriConnect Kenya</strong> · 7-Year Record Copy</span>
+          </div>
+        </div>
+        <div class="print-bar">
+          <button type="button" class="print-btn" onclick="window.print()">Print / Save as PDF</button>
+        </div>
+        <script>window.onload = function() { setTimeout(function() { window.print(); }, 250); };</script>
       </body>
     </html>
   `);

@@ -1056,9 +1056,11 @@ test("Stage 11: direct farmer listing (mandatory photo), COMPANY_CHEQUE order, a
     farmerUid: FARMER_UID,
     farmName: "Mwea Ridge Farm",
     farmerCounty: "Kirinyaga",
-    farmerCoversDelivery: false,
+    farmerCoversDelivery: true,
+    deliveryScope: "SPECIFIC_DESTINATIONS",
+    deliveryDestinations: "Nairobi, Kiambu, Nakuru",
     farmerListing: true,
-    verificationStatus: "PENDING_VERIFICATION",
+    verificationStatus: "VERIFIED",
     active: true,
     publishedAt: ts,
     updatedAt: ts,
@@ -1067,18 +1069,21 @@ test("Stage 11: direct farmer listing (mandatory photo), COMPANY_CHEQUE order, a
   await assertFails(pendingFarmerDb.collection("public_catalog").doc("farm-pending").set({
     ...baseListing, farmerUid: PENDING_FARMER_UID, imageDataUrl: sampleJpeg,
   }));
+  // Approved farmers can publish DIRECTLY LIVE as VERIFIED with delivery coverage
   await assertSucceeds(farmerDb.collection("public_catalog").doc("farm-ok").set({
     ...baseListing, imageDataUrl: sampleJpeg,
   }));
-  // Farmer cannot self-verify or delete; Super Admin can verify/suspend
-  await assertFails(farmerDb.collection("public_catalog").doc("farm-ok").update({
-    ...baseListing, imageDataUrl: sampleJpeg, verificationStatus: "VERIFIED", updatedAt: nowMinus(100),
+  // Approved farmer can update delivery coverage, price, qty, and description
+  await assertSucceeds(farmerDb.collection("public_catalog").doc("farm-ok").update({
+    deliveryScope: "COUNTRYWIDE",
+    updatedAt: nowMinus(100),
   }));
-  await assertSucceeds(superDb.collection("public_catalog").doc("farm-ok").update({
-    verificationStatus: "VERIFIED", active: true, updatedAt: nowMinus(100),
-  }));
+  // Super Admin can suspend/re-verify
   await assertSucceeds(superDb.collection("public_catalog").doc("farm-ok").update({
     verificationStatus: "SUSPENDED", active: false, updatedAt: nowMinus(50),
+  }));
+  await assertSucceeds(superDb.collection("public_catalog").doc("farm-ok").update({
+    verificationStatus: "VERIFIED", active: true, updatedAt: nowMinus(40),
   }));
 
   // 2. Buyer places COMPANY_CHEQUE order with chequeBankDetails

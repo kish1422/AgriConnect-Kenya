@@ -160,6 +160,50 @@ export function renderAdminPlatformTab(state) {
         </div>
       </div>
 
+      <form id="super-admin-bank-form" class="card" novalidate style="border-color: var(--gold);">
+        <div class="row-between" style="flex-wrap: wrap;">
+          <div>
+            <h3>Company Bank &amp; M-Pesa Paybill Details</h3>
+            <p class="muted small">Displayed automatically on Buyer Checkout, Invoices, and Official Receipts.</p>
+          </div>
+          <span class="badge ${state.paymentConfig?.bankAccountNumber ? "badge-green" : "badge-amber"}">${state.paymentConfig?.bankAccountNumber ? "Saved Live" : "Setup Needed"}</span>
+        </div>
+        <div class="form-grid">
+          <div class="field">
+            <label for="sa-bank-name">Bank Name *</label>
+            <input id="sa-bank-name" name="bankName" class="input" placeholder="e.g. Equity Bank Kenya" value="${escapeHtml(state.paymentConfig?.bankName || "")}" required />
+          </div>
+          <div class="field">
+            <label for="sa-bank-acct-name">Account Name *</label>
+            <input id="sa-bank-acct-name" name="bankAccountName" class="input" placeholder="AgriConnect Kenya Ltd" value="${escapeHtml(state.paymentConfig?.bankAccountName || "")}" required />
+          </div>
+          <div class="field">
+            <label for="sa-bank-acct-no">Account Number *</label>
+            <input id="sa-bank-acct-no" name="bankAccountNumber" class="input" placeholder="e.g. 0110000123456" value="${escapeHtml(state.paymentConfig?.bankAccountNumber || "")}" required />
+          </div>
+          <div class="field">
+            <label for="sa-bank-branch">Branch *</label>
+            <input id="sa-bank-branch" name="bankBranch" class="input" placeholder="e.g. Moi Avenue Nairobi" value="${escapeHtml(state.paymentConfig?.bankBranch || "")}" required />
+          </div>
+          <div class="field">
+            <label for="sa-paybill">M-Pesa Paybill Number *</label>
+            <input id="sa-paybill" name="paybillNumber" class="input" placeholder="e.g. 522522" value="${escapeHtml(state.paymentConfig?.paybillNumber || "")}" required />
+          </div>
+          <div class="field">
+            <label for="sa-paybill-name">Paybill Account Name *</label>
+            <input id="sa-paybill-name" name="paybillAccountName" class="input" placeholder="e.g. AGRICONNECT KENYA" value="${escapeHtml(state.paymentConfig?.paybillAccountName || "")}" required />
+          </div>
+          <div class="field">
+            <label for="sa-deposit-pct">Default Deposit %</label>
+            <input id="sa-deposit-pct" name="defaultDepositPercent" type="number" min="1" max="99" class="input" value="${escapeHtml(String(state.paymentConfig?.defaultDepositPercent || 50))}" />
+          </div>
+        </div>
+        <div class="row-between" style="flex-wrap: wrap;">
+          <span class="muted small">Updates checkout &amp; invoices in real time across Android and Web.</span>
+          <button type="submit" class="btn btn-primary btn-sm" ${state.busy ? "disabled" : ""}>Save Bank &amp; Paybill Details</button>
+        </div>
+      </form>
+
       <form id="vault-endpoint-form" class="card" novalidate>
         <div class="row-between" style="flex-wrap: wrap;">
           <div>

@@ -24,6 +24,19 @@ data class PublicProductListing(
     val farmName: String? = null,
     val farmerCounty: String? = null,
     val farmerCoversDelivery: Boolean = false,
+    val deliveryScope: String = "COUNTRYWIDE",
+    val deliveryDestinations: String? = null,
     val verificationStatus: String = "VERIFIED",
     val farmerListing: Boolean = false,
-)
+) {
+    fun deliveryCoverageLabel(): String {
+        val scope = deliveryScope.ifBlank { if (farmerCoversDelivery) "COUNTRYWIDE" else "PICKUP_ONLY" }
+        val dest = deliveryDestinations?.trim().orEmpty()
+        return when (scope) {
+            "COUNTRYWIDE" -> "Delivers Countrywide"
+            "SPECIFIC_DESTINATIONS" -> if (dest.isNotBlank()) "Delivers to: $dest" else "Specific Destinations"
+            else -> "Farm Pickup Only"
+        }
+    }
+}
+

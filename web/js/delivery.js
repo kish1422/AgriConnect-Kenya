@@ -100,28 +100,8 @@ export function estimateWeightKg(unit, quantity) {
   return estimateUnitWeightKg(unit) * Math.max(0, Number(quantity) || 0);
 }
 
-export function calculateDeliveryFee(distanceKm, totalWeightKg, farmerCoversDelivery) {
-  const safeDist = Math.max(0.5, Number(distanceKm) || 12);
-  const safeWeight = Math.max(0.1, Number(totalWeightKg) || 1);
-  const loadUnits = Math.max(1, Math.ceil(safeWeight / 90));
-
-  let baseSingleLoad = 100;
-  if (safeDist <= 15) {
-    baseSingleLoad = Math.max(100, Math.ceil(safeDist / 2.5) * 100);
-  } else if (safeDist <= 100) {
-    baseSingleLoad = 600 + (safeDist - 15) * 18;
-  } else {
-    baseSingleLoad = 600 + 85 * 18 + (safeDist - 100) * 8;
-  }
-
-  const weightAdjusted = baseSingleLoad * (1 + (loadUnits - 1) * 0.35);
-  const bulkDiscountPercent = Math.min(35, (loadUnits - 1) * 5);
-  const rawFeeKsh = Math.max(
-    100,
-    Math.ceil((weightAdjusted * (1 - bulkDiscountPercent / 100)) / 10) * 10
-  );
-  const buyerDeliveryFeeKsh = farmerCoversDelivery ? 0 : rawFeeKsh;
-  return { rawFeeKsh, buyerDeliveryFeeKsh, loadUnits, bulkDiscountPercent };
+export function calculateDeliveryFee() {
+  return { rawFeeKsh: 0, buyerDeliveryFeeKsh: 0, loadUnits: 1, bulkDiscountPercent: 0 };
 }
 
 export function calculateCommissionKsh(grossItemTotalKsh) {
@@ -149,13 +129,10 @@ export function calculateCartDelivery(cartItems, destinationCounty) {
     const first = items[0];
     const originCounty = first.farmerCounty || 'Nairobi';
     const farmerCoversDelivery = items.every((i) => Boolean(i.farmerCoversDelivery));
-    const distanceKm = estimateDistanceKm(originCounty, destinationCounty);
     const totalWeightKg = items.reduce(
       (sum, i) => sum + estimateWeightKg(i.unit, i.quantity),
       0
     );
-    const { rawFeeKsh, buyerDeliveryFeeKsh, loadUnits, bulkDiscountPercent } =
-      calculateDeliveryFee(distanceKm, totalWeightKg, farmerCoversDelivery);
     const itemsSubtotalKsh = items.reduce(
       (sum, i) => sum + Math.round(Number(i.unitPriceKsh || 0) * Number(i.quantity || 0)),
       0
@@ -168,13 +145,15 @@ export function calculateCartDelivery(cartItems, destinationCounty) {
       farmName: first.farmName || 'AgriConnect Kenya Hub',
       originCounty,
       destinationCounty: destinationCounty || 'Nairobi',
-      distanceKm,
+      distanceKm: 0,
       totalWeightKg: Math.round(totalWeightKg * 10) / 10,
-      loadUnits,
-      bulkDiscountPercent,
+      loadUnits: 1,
+      bulkDiscountPercent: 0,
       farmerCoversDelivery,
-      rawFeeKsh,
-      buyerDeliveryFeeKsh,
+      deliveryScope: first.deliveryScope || (farmerCoversDelivery ? 'COUNTRYWIDE' : 'PICKUP_ONLY'),
+      deliveryDestinations: first.deliveryDestinations || '',
+      rawFeeKsh: 0,
+      buyerDeliveryFeeKsh: 0,
       itemsSubtotalKsh,
       commissionKsh,
       netFarmerPayoutKsh,
@@ -182,14 +161,13 @@ export function calculateCartDelivery(cartItems, destinationCounty) {
     });
   }
   const itemsSubtotalKsh = groups.reduce((s, g) => s + g.itemsSubtotalKsh, 0);
-  const totalBuyerDeliveryFeeKsh = groups.reduce((s, g) => s + g.buyerDeliveryFeeKsh, 0);
   const totalCommissionKsh = groups.reduce((s, g) => s + g.commissionKsh, 0);
   return {
     groups,
     itemsSubtotalKsh,
-    totalBuyerDeliveryFeeKsh,
+    totalBuyerDeliveryFeeKsh: 0,
     totalCommissionKsh,
-    grandTotalKsh: itemsSubtotalKsh + totalBuyerDeliveryFeeKsh,
+    grandTotalKsh: itemsSubtotalKsh,
   };
 }
 
@@ -198,3 +176,13 @@ export function extractMpesaCode(rawMessage) {
   const matches = upper.match(/\b[A-Z0-9]{10}\b/g) || [];
   return matches.find((tok) => /[A-Z]/.test(tok) && /\d/.test(tok)) || null;
 }
+
+export function deliveryCoverageLabel(item) {
+  if (!item) return 'Delivery arranged with farmer';
+  const scope = String(item.deliveryScope || (item.farmerCoversDelivery ? 'COUNTRYWIDE' : 'PICKUP_ONLY')).toUpperCase();
+  const dest = String(item.deliveryDestinations || '').trim();
+  if (scope === 'COUNTRYWIDE') return 'Delivers Countrywide';
+  if (scope === 'SPECIFIC_DESTINATIONS') return dest ? `Delivers to: ${dest}` : 'Specific Destinations';
+  return 'Farm Pickup Only';
+}
+

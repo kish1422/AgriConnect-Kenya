@@ -123,8 +123,8 @@ fun CartCheckoutScreen(
     val deliverySummary = remember(cartItems, county) {
         DeliveryCalculator.calculateCartDelivery(cartItems, county)
     }
-    val effectiveDeliveryFee = if (deliveryMethod == DeliveryMethod.PICKUP) 0L else deliverySummary.totalBuyerDeliveryFeeKsh
-    val grandTotalKsh = deliverySummary.itemsSubtotalKsh + effectiveDeliveryFee
+    val effectiveDeliveryFee = 0L
+    val grandTotalKsh = deliverySummary.itemsSubtotalKsh
     val depositDueKsh = remember(grandTotalKsh, paymentConfig.defaultDepositPercent) {
         if (grandTotalKsh > 0L) {
             PaymentMath.calculateDepositRequiredKsh(grandTotalKsh, paymentConfig.defaultDepositPercent.coerceIn(1.0, 99.0))
@@ -330,41 +330,19 @@ fun CartCheckoutScreen(
                                 }
                             }
                             HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-                            // Per-farmer automated delivery fee breakdown
-                            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                            // Per-farmer delivery coverage (zero platform delivery fee)
+                            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                                 Text(
-                                    text = "Automated Delivery Estimate (to $county)",
+                                    text = "Delivery Coverage (Zero Platform Delivery Fee)",
                                     style = MaterialTheme.typography.labelLarge,
                                     color = MaterialTheme.colorScheme.primary,
                                 )
                                 deliverySummary.groups.forEach { grp ->
-                                    val feeLabel = when {
-                                        deliveryMethod == DeliveryMethod.PICKUP -> "KSh 0 (Pickup)"
-                                        grp.farmerCoversDelivery -> "KSh 0 (Paid by farmer)"
-                                        else -> "KSh ${KenyaFormatters.formatWholeKsh(grp.buyerDeliveryFeeKsh.toInt())}"
-                                    }
-                                    Row(
-                                        modifier = Modifier.fillMaxWidth(),
-                                        horizontalArrangement = Arrangement.SpaceBetween,
-                                    ) {
-                                        Column(modifier = Modifier.weight(1f)) {
-                                            Text(
-                                                text = "${grp.farmName} (${grp.originCounty})",
-                                                style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.SemiBold),
-                                            )
-                                            Text(
-                                                text = "~${grp.distanceKm} km • ${grp.totalWeightKg} kg" +
-                                                    if (grp.bulkDiscountPercent > 0) " • -${grp.bulkDiscountPercent}% bulk discount" else "",
-                                                style = MaterialTheme.typography.labelSmall,
-                                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                            )
-                                        }
-                                        Text(
-                                            text = feeLabel,
-                                            style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.Bold),
-                                            color = if (grp.farmerCoversDelivery || deliveryMethod == DeliveryMethod.PICKUP) FreshGreen else MaterialTheme.colorScheme.primary,
-                                        )
-                                    }
+                                    Text(
+                                        text = "• ${grp.farmName} (${grp.originCounty}) — arranged per farm listing coverage.",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    )
                                 }
                             }
                             HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
@@ -379,8 +357,8 @@ fun CartCheckoutScreen(
                                 modifier = Modifier.fillMaxWidth(),
                                 horizontalArrangement = Arrangement.SpaceBetween,
                             ) {
-                                Text("Gross Delivery Fee", style = MaterialTheme.typography.bodyMedium)
-                                Text("KSh ${KenyaFormatters.formatWholeKsh(effectiveDeliveryFee.toInt())}", style = MaterialTheme.typography.bodyMedium)
+                                Text("Platform Delivery Fee", style = MaterialTheme.typography.bodyMedium)
+                                Text("KSh 0", style = MaterialTheme.typography.bodyMedium, color = FreshGreen)
                             }
                             Row(
                                 modifier = Modifier.fillMaxWidth(),

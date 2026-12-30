@@ -73,7 +73,7 @@ fun OrderBotSheet(
             listOf(
                 BotChatLine(
                     fromBot = true,
-                    text = "Hi! Tell me what you want to buy, quantity, and county (e.g. \"Order 3 bags of maize and 20 kg tomatoes to Nairobi\") and I'll build your order with live delivery fees.",
+                    text = "Hi! Tell me what you want to buy, quantity, and county (e.g. \"Order 3 bags of maize and 20 kg tomatoes to Nairobi\") and I'll build your order instantly.",
                 )
             )
         )
@@ -96,7 +96,7 @@ fun OrderBotSheet(
                 Icon(Icons.Rounded.AutoAwesome, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
                 Column {
                     Text("AgriConnect Order Bot", style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold))
-                    Text("Smart instant ordering with live delivery quotes", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Text("Smart instant ordering with zero platform delivery fee", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
             }
 
@@ -139,7 +139,7 @@ fun OrderBotSheet(
                                             )
                                         }
                                         Text(
-                                            "Est. Delivery to $targetCounty: KSh ${KenyaFormatters.formatWholeKsh(delivery.totalBuyerDeliveryFeeKsh.toInt())} • Total: KSh ${KenyaFormatters.formatWholeKsh(delivery.grandTotalKsh.toInt())}",
+                                            "Destination: $targetCounty • Total: KSh ${KenyaFormatters.formatWholeKsh(delivery.grandTotalKsh.toInt())} (Zero delivery fee)",
                                             style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
                                             color = MaterialTheme.colorScheme.primary,
                                         )
@@ -164,7 +164,7 @@ fun OrderBotSheet(
                 if (busy) {
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp)
-                        Text("Checking live farm stock & delivery rates...", style = MaterialTheme.typography.bodySmall)
+                        Text("Checking live farm stock...", style = MaterialTheme.typography.bodySmall)
                     }
                 }
             }

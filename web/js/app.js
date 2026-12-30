@@ -55,6 +55,7 @@ import {
   updateSupportTicket,
   setLiveMode,
   setSmsNotificationsEnabled,
+  saveCompanyPaymentConfig,
   saveVaultEndpointUrl,
   saveIntegrationConfigAndPushSecrets,
 } from "./data.js";
@@ -869,6 +870,7 @@ function readFarmerProduceFormValues(form) {
 
 function readFarmerDirectFormValues(form) {
   const fd = new FormData(form);
+  const scope = String(fd.get("deliveryScope") || "COUNTRYWIDE");
   return {
     name: String(fd.get("name") || ""),
     category: String(fd.get("category") || "VEGETABLES"),
@@ -877,7 +879,9 @@ function readFarmerDirectFormValues(form) {
     availableQuantity: String(fd.get("availableQuantity") || ""),
     priceKsh: String(fd.get("priceKsh") || ""),
     shortDescription: String(fd.get("shortDescription") || ""),
-    farmerCoversDelivery: Boolean(form.querySelector('input[name="farmerCoversDelivery"]')?.checked),
+    deliveryScope: scope,
+    deliveryDestinations: String(fd.get("deliveryDestinations") || ""),
+    farmerCoversDelivery: scope !== "PICKUP_ONLY",
     imageDataUrl: state.farmerDirectDraft?.imageDataUrl || "",
   };
 }
@@ -1055,16 +1059,37 @@ document.addEventListener("click", async (e) => {
       showError("Invoice unlocks once all farmers accept this order.");
       return;
     }
+    const paid = Number(ord.paidAmountKsh || 0);
+    const total = Number(ord.totalKsh || 0);
+    const bal = Math.max(0, total - paid);
     openPrintableDocument({
       title: `Order Invoice — ${ord.orderId}`,
-      subtitle: `AgriConnect Kenya · Buyer: ${ord.buyerName} · Destination: ${ord.deliveryCounty}`,
-      lines: [
-        ...(ord.items || []).map((it) => [`${it.quantity} ${it.unit} × ${it.name} (${it.farmName || "Hub"})`, `KSh ${formatKsh(it.lineTotalKsh)}`]),
-        ["Items Subtotal", `KSh ${formatKsh(ord.itemsSubtotalKsh ?? ord.totalKsh)}`],
-        ["Automated Delivery Fee", `KSh ${formatKsh(ord.deliveryFeeKsh || 0)}`],
-        ["Grand Total", `KSh ${formatKsh(ord.totalKsh)}`],
-        ["Payment Status", String(ord.paymentStatus || "UNPAID")],
+      docType: "BUYER INVOICE",
+      docNumber: ord.orderId,
+      statusLabel: String(ord.paymentStatus || "UNPAID"),
+      statusTone: ord.paymentStatus === "PAID" ? "green" : "gold",
+      subtitle: "Issued automatically after all farmers confirmed availability.",
+      leftMeta: [
+        ["Bill To", String(ord.buyerName || "Buyer")],
+        ["Destination", `${ord.deliveryCounty || "Nairobi"}`],
+        ["Address", String(ord.deliveryAddress || "—")],
       ],
+      rightMeta: [
+        ["Order ID", ord.orderId],
+        ["Payment Plan", String(ord.paymentPlan || "FULL").replace(/_/g, " ")],
+        ["Channel", String(ord.paymentChannel || "MPESA_PAYBILL").replace(/_/g, " ")],
+      ],
+      lines: (ord.items || []).map((it) => [
+        `${it.quantity} ${it.unit} × ${it.name} (${it.farmName || "Hub"})`,
+        `KSh ${formatKsh(it.lineTotalKsh)}`,
+      ]),
+      totals: [
+        ["Items Subtotal", `KSh ${formatKsh(ord.itemsSubtotalKsh ?? total)}`],
+        ["Platform Delivery Fee", "KSh 0"],
+        ["Amount Paid", `KSh ${formatKsh(paid)}`],
+        ["Balance Due", `KSh ${formatKsh(bal)}`, true],
+      ],
+      paymentConfig: state.paymentConfig,
       footerNote: "NOT AN eTIMS TAX INVOICE. Issued automatically after all farmers accepted.",
     });
     return;
@@ -1072,17 +1097,32 @@ document.addEventListener("click", async (e) => {
   if (action === "print-order-receipt") {
     const ord = state.buyerOrders.find((o) => o.orderId === el.dataset.id || o.id === el.dataset.id);
     if (!ord) return;
+    const paid = Number(ord.paidAmountKsh || ord.totalKsh || 0);
     openPrintableDocument({
-      title: `Payment Receipt — ${ord.orderId}`,
-      subtitle: `AgriConnect Kenya · Buyer: ${ord.buyerName}`,
-      lines: [
-        ["Order ID", ord.orderId],
-        ["Order Total", `KSh ${formatKsh(ord.totalKsh)}`],
-        ["Amount Paid", `KSh ${formatKsh(ord.paidAmountKsh || ord.totalKsh)}`],
-        ["Payment Reference", String(ord.paymentReference || "Verified")],
-        ["Status", String(ord.paymentStatus || "PAID")],
+      title: `Official Payment Receipt — ${ord.orderId}`,
+      docType: "PAYMENT RECEIPT",
+      docNumber: `RCT-${ord.orderId}`,
+      statusLabel: String(ord.paymentStatus || "PAID"),
+      statusTone: "green",
+      subtitle: "Thank you for supporting verified Kenyan farmers with AgriConnect Kenya.",
+      leftMeta: [
+        ["Received From", String(ord.buyerName || "Buyer")],
+        ["County", String(ord.deliveryCounty || "Nairobi")],
       ],
-      footerNote: "Payment receipt tied to order. Retain for accounting and tax return records.",
+      rightMeta: [
+        ["Order Reference", ord.orderId],
+        ["Payment Ref", String(ord.paymentReference || "Verified")],
+      ],
+      lines: (ord.items || []).map((it) => [
+        `${it.quantity} ${it.unit} × ${it.name}`,
+        `KSh ${formatKsh(it.lineTotalKsh)}`,
+      ]),
+      totals: [
+        ["Order Total", `KSh ${formatKsh(ord.totalKsh)}`],
+        ["Amount Received", `KSh ${formatKsh(paid)}`, true],
+      ],
+      paymentConfig: state.paymentConfig,
+      footerNote: "Payment receipt tied to order. Retain for accounting and annual tax return records.",
     });
     return;
   }
@@ -1113,14 +1153,28 @@ document.addEventListener("click", async (e) => {
     if (!alloc) return;
     openPrintableDocument({
       title: `Farmer Settlement Invoice — ${alloc.orderId}`,
-      subtitle: `AgriConnect Kenya · Farm: ${alloc.farmName} (${alloc.originCounty}) → ${alloc.deliveryCounty}`,
-      lines: [
-        ...(alloc.items || []).map((it) => [`${it.quantity} ${it.unit} × ${it.name}`, `KSh ${formatKsh(it.lineTotalKsh)}`]),
+      docType: "SETTLEMENT INVOICE",
+      docNumber: `FRM-${alloc.orderId}`,
+      statusLabel: String(alloc.payoutStatus || "UNPAID"),
+      statusTone: alloc.payoutStatus === "PAID" ? "green" : "gold",
+      subtitle: "Verified produce supply settlement for farmer tax & accounting records.",
+      leftMeta: [
+        ["Farm Name", String(alloc.farmName || "Verified Farm")],
+        ["Origin County", String(alloc.originCounty || "—")],
+      ],
+      rightMeta: [
+        ["Order Reference", alloc.orderId],
+        ["Destination County", String(alloc.deliveryCounty || "—")],
+        ["Delivery", alloc.farmerCoversDelivery ? "Farmer delivers" : "Farm pickup"],
+      ],
+      lines: (alloc.items || []).map((it) => [
+        `${it.quantity} ${it.unit} × ${it.name}`,
+        `KSh ${formatKsh(it.lineTotalKsh)}`,
+      ]),
+      commissionBox: [
         ["Gross Produce Value", `KSh ${formatKsh(alloc.grossAmountKsh)}`],
-        ["Delivery Responsibility", alloc.farmerCoversDelivery ? "Farmer covers delivery" : "Buyer pays delivery"],
         [`Platform Commission (${alloc.commissionRatePercent || 5}%)`, `- KSh ${formatKsh(alloc.commissionAmountKsh)}`],
-        ["Net Payable to Farmer", `KSh ${formatKsh(alloc.netFarmerPayoutKsh)}`],
-        ["Payout Status", String(alloc.payoutStatus || "UNPAID")],
+        ["Net Payable to Farmer", `KSh ${formatKsh(alloc.netFarmerPayoutKsh)}`, true],
       ],
       footerNote: "Privacy notice: Buyer phone, email, and address are withheld. Keep this invoice for filing your own tax returns.",
     });
@@ -2075,6 +2129,24 @@ document.addEventListener("submit", async (e) => {
     await runWithBusy(async () => {
       await updateSupportTicket(form.dataset.id, fd.get("status"), fd.get("note"));
       showSuccess("Support ticket updated.");
+    });
+    return;
+  }
+
+  if (form.id === "super-admin-bank-form") {
+    if (!state.adminAccess?.isSuperAdmin) return;
+    const fd = new FormData(form);
+    await runWithBusy(async () => {
+      await saveCompanyPaymentConfig(state.user, {
+        bankName: fd.get("bankName"),
+        bankAccountName: fd.get("bankAccountName"),
+        bankAccountNumber: fd.get("bankAccountNumber"),
+        bankBranch: fd.get("bankBranch"),
+        paybillNumber: fd.get("paybillNumber"),
+        paybillAccountName: fd.get("paybillAccountName"),
+        defaultDepositPercent: fd.get("defaultDepositPercent"),
+      });
+      showSuccess("Company bank & M-Pesa Paybill details saved live!");
     });
     return;
   }

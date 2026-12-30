@@ -162,25 +162,8 @@ object DeliveryCalculator {
         distanceKm: Double,
         totalWeightKg: Double,
         farmerCoversDelivery: Boolean,
-    ): Triple<Long, Int, Int> { // (buyerFeeKsh, loadUnits, bulkDiscountPercent)
-        val safeDist = max(0.5, distanceKm)
-        val safeWeight = max(0.1, totalWeightKg)
-        val loadUnits = max(1, ceil(safeWeight / 90.0).toInt())
-
-        val baseSingleLoadKsh = when {
-            safeDist <= 15.0 -> max(100.0, ceil(safeDist / 2.5) * 100.0)
-            safeDist <= 100.0 -> 600.0 + (safeDist - 15.0) * 18.0
-            else -> 600.0 + (85.0 * 18.0) + (safeDist - 100.0) * 8.0
-        }
-
-        val weightAdjusted = baseSingleLoadKsh * (1.0 + (loadUnits - 1) * 0.35)
-        val discountPercent = min(35, (loadUnits - 1) * 5)
-        val rawFee = (ceil((weightAdjusted * (1.0 - discountPercent / 100.0)) / 10.0) * 10.0)
-            .roundToLong()
-            .coerceAtLeast(100L)
-
-        val buyerFee = if (farmerCoversDelivery) 0L else rawFee
-        return Triple(buyerFee, loadUnits, discountPercent)
+    ): Triple<Long, Int, Int> { // Delivery fee charging disabled — always KSh 0
+        return Triple(0L, 1, 0)
     }
 
     fun calculateCommissionKsh(grossItemTotalKsh: Long): Long =
@@ -201,10 +184,12 @@ object DeliveryCalculator {
             val first = items.first().listing
             val originCounty = first.farmerCounty?.takeIf { it.isNotBlank() } ?: "Nairobi"
             val farmerCovers = items.all { it.listing.farmerCoversDelivery }
-            val distanceKm = estimateDistanceKm(originCounty, destinationCounty)
+            val distanceKm = 0.0
             val totalWeightKg = items.sumOf { estimateWeightKg(it.listing.unit, it.quantity.toDouble()) }
-            val (buyerFee, loadUnits, discountPct) = calculateFee(distanceKm, totalWeightKg, farmerCovers)
-            val (rawFee, _, _) = calculateFee(distanceKm, totalWeightKg, false)
+            val buyerFee = 0L
+            val rawFee = 0L
+            val loadUnits = 1
+            val discountPct = 0
             val subtotal = items.sumOf { it.listing.approvedPriceKsh.toLong() * it.quantity.toLong() }
             val commission = calculateCommissionKsh(subtotal)
             val netPayout = (subtotal - commission).coerceAtLeast(0L)

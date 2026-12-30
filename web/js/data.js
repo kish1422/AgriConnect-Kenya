@@ -21,6 +21,7 @@ import {
   where,
   onSnapshot,
   runTransaction,
+  writeBatch,
   serverTimestamp,
 } from "https://www.gstatic.com/firebasejs/11.6.0/firebase-firestore.js";
 import { auth, db, BOOTSTRAP_ADMIN_EMAILS } from "./firebase-config.js";
@@ -272,129 +273,118 @@ export async function placeOrderAtomic({
   const phoneE164 = normalizeKenyanPhone(deliveryPhone);
   if (!phoneE164) throw new Error("Enter a valid Kenyan phone number (07XX, 01XX, or +254...).");
   const orderId = generateOrderId();
+  const orderItems = [];
+  const deliveryCalcItems = [];
 
-  let createdGroups = [];
-  let createdOrderItems = [];
+  for (const item of cartItems) {
+    const listing = item.listing || {};
+    if (!listing.id) continue;
+    const unitPrice = Math.round(Number(listing.approvedPriceKsh || 0));
+    if (unitPrice <= 0) throw new Error(`Price unavailable for ${listing.name || "item"}.`);
+    const qty = Math.max(1, Number(item.quantity || 1));
+    const lineTotal = Math.round(unitPrice * qty);
+    const scope = String(listing.deliveryScope || (listing.farmerCoversDelivery ? "COUNTRYWIDE" : "PICKUP_ONLY")).toUpperCase();
+    const coversDelivery = scope !== "PICKUP_ONLY";
+    orderItems.push({
+      listingId: listing.id,
+      name: listing.name || "Produce Item",
+      grade: listing.grade || "A",
+      unit: listing.unit || "kg",
+      quantity: qty,
+      unitPriceKsh: unitPrice,
+      lineTotalKsh: lineTotal,
+      farmerUid: listing.farmerUid || null,
+      farmName: listing.farmName || "AgriConnect Kenya Hub",
+      farmerCounty: listing.farmerCounty || "Nairobi",
+      farmerCoversDelivery: coversDelivery,
+    });
+    deliveryCalcItems.push({
+      listingId: listing.id,
+      name: listing.name || "Produce Item",
+      unit: listing.unit || "kg",
+      quantity: qty,
+      unitPriceKsh: unitPrice,
+      farmerUid: listing.farmerUid || null,
+      farmName: listing.farmName || "AgriConnect Kenya Hub",
+      farmerCounty: listing.farmerCounty || "Nairobi",
+      farmerCoversDelivery: coversDelivery,
+      deliveryScope: scope,
+      deliveryDestinations: String(listing.deliveryDestinations || "").trim(),
+    });
+  }
 
-  await runTransaction(db, async (tx) => {
-    const snaps = [];
-    for (const item of cartItems) {
-      const snap = await tx.get(doc(db, COLLECTIONS.PUBLIC_CATALOG, item.listing.id));
-      snaps.push({ item, snap });
-    }
-    const orderItems = [];
-    const deliveryCalcItems = [];
+  if (!orderItems.length) throw new Error("Your cart has no valid items.");
 
-    for (const { item, snap } of snaps) {
-      if (!snap.exists()) {
-        throw new Error(`${item.listing.name} is no longer available.`);
-      }
-      const data = snap.data();
-      if (!data.active) {
-        throw new Error(`${item.listing.name} is currently paused.`);
-      }
-      const unitPrice = Math.round(Number(data.approvedPriceKsh || 0));
-      if (unitPrice <= 0) throw new Error(`Price unavailable for ${item.listing.name}.`);
-      const qty = Math.max(1, Number(item.quantity || 1));
-      const lineTotal = Math.round(unitPrice * qty);
-      orderItems.push({
-        listingId: item.listing.id,
-        name: data.name || item.listing.name,
-        grade: data.grade || item.listing.grade,
-        unit: data.unit || item.listing.unit,
-        quantity: qty,
-        unitPriceKsh: unitPrice,
-        lineTotalKsh: lineTotal,
-        farmerUid: data.farmerUid || null,
-        farmName: data.farmName || "AgriConnect Kenya Hub",
-        farmerCounty: data.farmerCounty || "Nairobi",
-        farmerCoversDelivery: Boolean(data.farmerCoversDelivery),
-      });
-      deliveryCalcItems.push({
-        listingId: item.listing.id,
-        name: data.name || item.listing.name,
-        unit: data.unit || item.listing.unit,
-        quantity: qty,
-        unitPriceKsh: unitPrice,
-        farmerUid: data.farmerUid || null,
-        farmName: data.farmName || "AgriConnect Kenya Hub",
-        farmerCounty: data.farmerCounty || "Nairobi",
-        farmerCoversDelivery: Boolean(data.farmerCoversDelivery),
-      });
-    }
+  const delivery = calculateCartDelivery(deliveryCalcItems, deliveryCounty);
+  const farmerUids = Array.from(new Set(orderItems.map((i) => i.farmerUid).filter(Boolean)));
+  const allAccepted = farmerUids.length === 0;
+  const grandTotalKsh = delivery.itemsSubtotalKsh;
+  const depositRequired = paymentPlan === "DEPOSIT" ? Math.ceil(grandTotalKsh * 0.5) : 0;
 
-    const delivery = calculateCartDelivery(deliveryCalcItems, deliveryCounty);
-    const farmerUids = Array.from(new Set(orderItems.map((i) => i.farmerUid).filter(Boolean)));
-    const allAccepted = farmerUids.length === 0;
-    const depositRequired = paymentPlan === "DEPOSIT" ? Math.ceil(delivery.grandTotalKsh * 0.5) : 0;
-
-    createdGroups = delivery.groups;
-    createdOrderItems = orderItems;
-
-    const orderPayload = {
-      orderId,
-      buyerUid: user.uid,
-      buyerName: String(buyerName || user.displayName || "AgriConnect Buyer").trim().slice(0, 100),
-      items: orderItems,
-      itemsSubtotalKsh: delivery.itemsSubtotalKsh,
-      deliveryFeeKsh: delivery.totalBuyerDeliveryFeeKsh,
-      deliveryBreakdown: delivery.groups.map((g) => ({
-        farmerKey: g.farmerKey,
-        farmName: g.farmName,
-        originCounty: g.originCounty,
-        distanceKm: g.distanceKm,
-        totalWeightKg: g.totalWeightKg,
-        loadUnits: g.loadUnits,
-        bulkDiscountPercent: g.bulkDiscountPercent,
-        farmerCoversDelivery: g.farmerCoversDelivery,
-        buyerDeliveryFeeKsh: g.buyerDeliveryFeeKsh,
-        itemsSubtotalKsh: g.itemsSubtotalKsh,
-      })),
-      totalKsh: delivery.grandTotalKsh,
-      paidAmountKsh: 0,
-      balanceDueKsh: delivery.grandTotalKsh,
-      depositRequiredKsh: depositRequired,
-      farmerUids,
-      allFarmersAccepted: allAccepted,
-      hasFarmerRefusal: false,
-      commissionTotalKsh: delivery.totalCommissionKsh,
-      deliveryAddress: cleanAddress.slice(0, 300),
-      deliveryCounty,
-      deliveryPhoneE164: phoneE164,
-      deliveryMethod,
-      deliveryNotes: String(deliveryNotes || "").trim().slice(0, 500),
-      status: "ORDER_PLACED",
-      paymentStatus: "UNPAID",
-      paymentPlan,
-      paymentChannel,
-      statusHistory: [
-        {
-          status: "ORDER_PLACED",
-          note: "Order placed via web with automated delivery calculation",
-          changedAtMillis: Date.now(),
-        },
-      ],
-      stockRestored: false,
-      createdAt: serverTimestamp(),
-      updatedAt: serverTimestamp(),
+  const orderPayload = {
+    orderId,
+    buyerUid: user.uid,
+    buyerName: String(buyerName || user.displayName || "AgriConnect Buyer").trim().slice(0, 100),
+    items: orderItems,
+    itemsSubtotalKsh: delivery.itemsSubtotalKsh,
+    deliveryFeeKsh: 0,
+    deliveryBreakdown: delivery.groups.map((g) => ({
+      farmerKey: g.farmerKey,
+      farmName: g.farmName,
+      originCounty: g.originCounty,
+      distanceKm: 0,
+      totalWeightKg: g.totalWeightKg,
+      loadUnits: 1,
+      bulkDiscountPercent: 0,
+      farmerCoversDelivery: g.farmerCoversDelivery,
+      buyerDeliveryFeeKsh: 0,
+      itemsSubtotalKsh: g.itemsSubtotalKsh,
+    })),
+    totalKsh: grandTotalKsh,
+    paidAmountKsh: 0,
+    balanceDueKsh: grandTotalKsh,
+    depositRequiredKsh: depositRequired,
+    farmerUids,
+    allFarmersAccepted: allAccepted,
+    hasFarmerRefusal: false,
+    commissionTotalKsh: delivery.totalCommissionKsh,
+    deliveryAddress: cleanAddress.slice(0, 300),
+    deliveryCounty,
+    deliveryPhoneE164: phoneE164,
+    deliveryMethod,
+    deliveryNotes: String(deliveryNotes || "").trim().slice(0, 500),
+    status: "ORDER_PLACED",
+    paymentStatus: "UNPAID",
+    paymentPlan,
+    paymentChannel,
+    statusHistory: [
+      {
+        status: "ORDER_PLACED",
+        note: "Order placed via web (zero platform delivery fee)",
+        changedAtMillis: Date.now(),
+      },
+    ],
+    stockRestored: false,
+    createdAt: serverTimestamp(),
+    updatedAt: serverTimestamp(),
+  };
+  if (chequeBankDetails && chequeBankDetails.accountNumber) {
+    orderPayload.chequeBankDetails = {
+      bankName: String(chequeBankDetails.bankName || "").trim().slice(0, 100),
+      accountName: String(chequeBankDetails.accountName || "").trim().slice(0, 120),
+      accountNumber: String(chequeBankDetails.accountNumber || "").trim().slice(0, 60),
+      branch: String(chequeBankDetails.branch || "").trim().slice(0, 100),
     };
-    if (chequeBankDetails && chequeBankDetails.accountNumber) {
-      orderPayload.chequeBankDetails = {
-        bankName: String(chequeBankDetails.bankName || "").trim().slice(0, 100),
-        accountName: String(chequeBankDetails.accountName || "").trim().slice(0, 120),
-        accountNumber: String(chequeBankDetails.accountNumber || "").trim().slice(0, 60),
-        branch: String(chequeBankDetails.branch || "").trim().slice(0, 100),
-      };
-    }
+  }
 
-    tx.set(doc(db, COLLECTIONS.BUYER_ORDERS, orderId), orderPayload);
-  });
+  // Single atomic writeBatch commit: 1 round trip, zero heavy catalog reads!
+  const batch = writeBatch(db);
+  batch.set(doc(db, COLLECTIONS.BUYER_ORDERS, orderId), orderPayload);
 
-  // Create per-farmer allocations (ONLY each farmer's items — zero buyer PII!)
-  for (const group of createdGroups) {
+  for (const group of delivery.groups) {
     if (!group.farmerUid) continue;
     const allocId = `${orderId}_${group.farmerUid}`;
-    const allocItems = createdOrderItems
+    const allocItems = orderItems
       .filter((i) => i.farmerUid === group.farmerUid)
       .map((i) => ({
         listingId: i.listingId,
@@ -405,7 +395,7 @@ export async function placeOrderAtomic({
         unitPriceKsh: i.unitPriceKsh,
         lineTotalKsh: i.lineTotalKsh,
       }));
-    await setDoc(doc(db, COLLECTIONS.FARMER_ORDER_ALLOCATIONS, allocId), {
+    batch.set(doc(db, COLLECTIONS.FARMER_ORDER_ALLOCATIONS, allocId), {
       id: allocId,
       orderId,
       buyerUid: user.uid,
@@ -413,10 +403,10 @@ export async function placeOrderAtomic({
       farmName: group.farmName,
       originCounty: group.originCounty,
       deliveryCounty,
-      distanceKm: group.distanceKm,
+      distanceKm: 0,
       totalWeightKg: group.totalWeightKg,
       farmerCoversDelivery: group.farmerCoversDelivery,
-      deliveryFeeKsh: group.buyerDeliveryFeeKsh,
+      deliveryFeeKsh: 0,
       items: allocItems,
       grossAmountKsh: group.itemsSubtotalKsh,
       commissionRatePercent: PLATFORM_COMMISSION_PERCENT,
@@ -427,24 +417,23 @@ export async function placeOrderAtomic({
       invoiceIssued: false,
       createdAt: serverTimestamp(),
       updatedAt: serverTimestamp(),
-    }).catch(() => {});
+    });
 
-    // Queue Email first; SMS ONLY if Super Admin switched it ON
     const itemSummary = allocItems.map((i) => `${i.quantity} ${i.unit} ${i.name}`).join(", ");
-    await addDoc(collection(db, COLLECTIONS.NOTIFICATION_OUTBOX), {
+    batch.set(doc(collection(db, COLLECTIONS.NOTIFICATION_OUTBOX)), {
       recipientUid: group.farmerUid,
       createdByUid: user.uid,
       recipientRole: "FARMER",
       orderId,
       channel: "EMAIL",
       subject: `New Order ${orderId} for ${group.farmName}`,
-      body: `Items: ${itemSummary}. Delivery: ${group.farmerCoversDelivery ? "Farmer covers" : "Buyer pays"}. Gross: KSh ${group.itemsSubtotalKsh}, 5% commission: KSh ${group.commissionKsh}, Net owed: KSh ${group.netFarmerPayoutKsh}.`,
+      body: `Items: ${itemSummary}. Gross: KSh ${group.itemsSubtotalKsh}, 5% commission: KSh ${group.commissionKsh}, Net owed: KSh ${group.netFarmerPayoutKsh}.`,
       status: "QUEUED",
       createdAt: serverTimestamp(),
-    }).catch(() => {});
+    });
 
     if (smsNotificationsEnabled) {
-      await addDoc(collection(db, COLLECTIONS.NOTIFICATION_OUTBOX), {
+      batch.set(doc(collection(db, COLLECTIONS.NOTIFICATION_OUTBOX)), {
         recipientUid: group.farmerUid,
         createdByUid: user.uid,
         recipientRole: "FARMER",
@@ -454,23 +443,23 @@ export async function placeOrderAtomic({
         body: `AgriConnect: New order ${orderId} (${itemSummary}). Net after 5%: KSh ${group.netFarmerPayoutKsh}. Open app to accept.`,
         status: "QUEUED",
         createdAt: serverTimestamp(),
-      }).catch(() => {});
+      });
     }
   }
 
-  // Notify admin outbox
-  await addDoc(collection(db, COLLECTIONS.NOTIFICATION_OUTBOX), {
+  batch.set(doc(collection(db, COLLECTIONS.NOTIFICATION_OUTBOX)), {
     recipientUid: "admin",
     createdByUid: user.uid,
     recipientRole: "ADMIN",
     orderId,
     channel: "EMAIL",
     subject: `New Buyer Order ${orderId}`,
-    body: `${buyerName} placed order ${orderId} to ${deliveryCounty} (${createdOrderItems.length} item(s)).`,
+    body: `${buyerName} placed order ${orderId} to ${deliveryCounty} (${orderItems.length} item(s), KSh ${grandTotalKsh}).`,
     status: "QUEUED",
     createdAt: serverTimestamp(),
-  }).catch(() => {});
+  });
 
+  await batch.commit();
   return orderId;
 }
 
@@ -614,9 +603,17 @@ export async function publishFarmerProduct(user, farmerProfile, data) {
   if (!/^data:image\/jpeg;base64,[A-Za-z0-9+/=]+$/.test(cleanImg) || cleanImg.length < 50) {
     throw new Error("Product photo is mandatory. Please upload a clear picture of your produce.");
   }
+  const allowedScopes = ["COUNTRYWIDE", "SPECIFIC_DESTINATIONS", "PICKUP_ONLY"];
+  const deliveryScope = allowedScopes.includes(data.deliveryScope) ? data.deliveryScope : "COUNTRYWIDE";
+  const deliveryDestinations = deliveryScope === "SPECIFIC_DESTINATIONS"
+    ? String(data.deliveryDestinations || "").trim().slice(0, 250)
+    : "";
+  if (deliveryScope === "SPECIFIC_DESTINATIONS" && deliveryDestinations.length < 2) {
+    throw new Error("Enter the towns or counties you deliver to.");
+  }
   const slug = slugifyBatchKey(cleanName, data.grade || "A", cleanUnit);
   const listingId = `farm-${slug.replace(/[^a-zA-Z0-9_-]/g, "_").slice(0, 38)}-${Date.now() % 100000}`;
-  await setDoc(doc(db, COLLECTIONS.PUBLIC_CATALOG, listingId), {
+  const payload = {
     name: cleanName,
     category: data.category || "VEGETABLES",
     grade: data.grade || "A",
@@ -628,13 +625,16 @@ export async function publishFarmerProduct(user, farmerProfile, data) {
     farmerUid: user.uid,
     farmName: String(farmerProfile.farmName || "Verified Farm").trim().slice(0, 100),
     farmerCounty: String(farmerProfile.county || "Nairobi").trim(),
-    farmerCoversDelivery: Boolean(data.farmerCoversDelivery),
+    farmerCoversDelivery: deliveryScope !== "PICKUP_ONLY",
+    deliveryScope,
     farmerListing: true,
-    verificationStatus: "PENDING_VERIFICATION",
+    verificationStatus: "VERIFIED",
     imageDataUrl: cleanImg,
     publishedAt: serverTimestamp(),
     updatedAt: serverTimestamp(),
-  });
+  };
+  if (deliveryDestinations) payload.deliveryDestinations = deliveryDestinations;
+  await setDoc(doc(db, COLLECTIONS.PUBLIC_CATALOG, listingId), payload);
   return listingId;
 }
 
@@ -1084,6 +1084,50 @@ export async function setSmsNotificationsEnabled(user, enabled) {
     actorUid: user.uid,
     actorEmail: user.email || "",
     createdAtMillis: now,
+    createdAt: serverTimestamp(),
+  }).catch(() => {});
+}
+
+export async function saveCompanyPaymentConfig(user, data) {
+  if (!user) throw new Error("Please sign in as Super Admin.");
+  const paybillNumber = String(data.paybillNumber || "").trim().slice(0, 20);
+  const paybillAccountName = String(data.paybillAccountName || "").trim().slice(0, 100);
+  const bankName = String(data.bankName || "").trim().slice(0, 100);
+  const bankAccountName = String(data.bankAccountName || "").trim().slice(0, 100);
+  const bankAccountNumber = String(data.bankAccountNumber || "").trim().slice(0, 40);
+  const bankBranch = String(data.bankBranch || "").trim().slice(0, 80);
+  const depositPercent = Math.max(1, Math.min(99, Math.round(Number(data.defaultDepositPercent || 50))));
+
+  if (paybillNumber.length < 3) throw new Error("Enter a valid M-Pesa Paybill number (at least 3 digits).");
+  if (paybillAccountName.length < 2) throw new Error("Enter the Paybill account name.");
+  if (bankName.length < 2) throw new Error("Enter the company bank name.");
+  if (bankAccountName.length < 2) throw new Error("Enter the company bank account name.");
+  if (bankAccountNumber.length < 4) throw new Error("Enter a valid bank account number.");
+  if (bankBranch.length < 2) throw new Error("Enter the bank branch name.");
+
+  await setDoc(doc(db, COLLECTIONS.PUBLIC_PAYMENT_CONFIG, "company"), {
+    paybillNumber,
+    paybillAccountName,
+    bankName,
+    bankAccountName,
+    bankAccountNumber,
+    bankBranch,
+    defaultDepositPercent: depositPercent,
+    darajaSandboxMode: true,
+    etimsEnabled: false,
+    bankWebhookProvider: "GENERIC_KENYA_BANK",
+    bankWebhookEnabled: false,
+    updatedByAdminUid: user.uid,
+    updatedAt: serverTimestamp(),
+  });
+  await addDoc(collection(db, COLLECTIONS.ADMIN_AUDIT_LOGS), {
+    actionType: "COMPANY_BANK_CONFIG_UPDATED",
+    entityType: "PUBLIC_PAYMENT_CONFIG",
+    entityId: "company",
+    summary: `Updated company bank (${bankName}) and Paybill (${paybillNumber}) details.`,
+    actorUid: user.uid,
+    actorEmail: user.email || "",
+    createdAtMillis: Date.now(),
     createdAt: serverTimestamp(),
   }).catch(() => {});
 }

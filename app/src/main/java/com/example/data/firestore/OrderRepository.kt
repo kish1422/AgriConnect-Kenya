@@ -148,181 +148,167 @@ class OrderRepository(
             val cleanNotes = deliveryNotes.trim().take(500)
             val cleanBuyerName = buyerName.trim().take(100).ifBlank { "AgriConnect Buyer" }
 
-            // Automated distance & weight delivery fee calculation (grouped per farmer)
+            // Group per farmer for allocations & 5% commission (ZERO delivery fee charged)
             val deliverySummary = DeliveryCalculator.calculateCartDelivery(cartItems, deliveryCounty)
 
-            db.runTransaction { tx ->
-                // 1. READ all catalog docs first (Firestore transaction requirement)
-                val snapshots = cartItems.map { item ->
-                    val ref = db.collection(FirestoreCollections.PUBLIC_CATALOG).document(item.listing.id)
-                    item to tx.get(ref)
+            val freshItemsByFarmer = mutableMapOf<String, MutableList<Map<String, Any>>>()
+            val orderItemsMaps = mutableListOf<Map<String, Any>>()
+            var itemsSubtotalKsh = 0L
+
+            cartItems.forEach { cartItem ->
+                if (cartItem.quantity <= 0) {
+                    throw IllegalStateException("Enter a quantity greater than 0 for ${cartItem.listing.name}.")
                 }
-
-                // 2. VALIDATE listing active & server price integrity
-                val freshItemsByFarmer = mutableMapOf<String, MutableList<Map<String, Any>>>()
-                val orderItemsMaps = mutableListOf<Map<String, Any>>()
-                var itemsSubtotalKsh = 0L
-
-                snapshots.forEach { (cartItem, snap) ->
-                    if (!snap.exists()) {
-                        throw IllegalStateException("${cartItem.listing.name} is no longer available.")
-                    }
-                    val active = snap.getBoolean("active") ?: false
-                    if (!active) {
-                        throw IllegalStateException("${cartItem.listing.name} is currently paused and cannot be ordered.")
-                    }
-                    if (cartItem.quantity <= 0) {
-                        throw IllegalStateException("Enter a quantity greater than 0 for ${cartItem.listing.name}.")
-                    }
-                    val freshPrice = snap.getLong("approvedPriceKsh")
-                        ?: throw IllegalStateException("Price unavailable for ${cartItem.listing.name}.")
-                    val lineTotal = freshPrice * cartItem.quantity.toLong()
-                    itemsSubtotalKsh += lineTotal
-
-                    val itemMap = mapOf<String, Any>(
-                        "listingId" to cartItem.listing.id,
-                        "name" to cartItem.listing.name,
-                        "grade" to cartItem.listing.grade.name,
-                        "unit" to cartItem.listing.unit,
-                        "quantity" to cartItem.quantity.toDouble(),
-                        "unitPriceKsh" to freshPrice,
-                        "lineTotalKsh" to lineTotal,
-                    )
-                    orderItemsMaps.add(itemMap)
-
-                    val farmerKey = cartItem.listing.farmerUid?.takeIf { it.isNotBlank() } ?: "agriconnect_hub"
-                    freshItemsByFarmer.getOrPut(farmerKey) { mutableListOf() }.add(itemMap)
+                val unitPrice = cartItem.listing.approvedPriceKsh.toLong()
+                if (unitPrice <= 0L) {
+                    throw IllegalStateException("Price unavailable for ${cartItem.listing.name}.")
                 }
+                val lineTotal = unitPrice * cartItem.quantity.toLong()
+                itemsSubtotalKsh += lineTotal
 
-                val deliveryFeeKsh = if (deliveryMethod == DeliveryMethod.PICKUP) 0L else deliverySummary.totalBuyerDeliveryFeeKsh
-                val totalKsh = itemsSubtotalKsh + deliveryFeeKsh
-                val safeDepositPct = if (paymentPlan == PaymentPlan.DEPOSIT) depositPercent.coerceIn(1.0, 99.0) else 0.0
-                val depositRequired = if (paymentPlan == PaymentPlan.DEPOSIT) {
-                    PaymentMath.calculateDepositRequiredKsh(totalKsh, safeDepositPct)
-                } else 0L
-
-                val realFarmerUids = deliverySummary.groups.mapNotNull { it.farmerUid }.distinct()
-                val breakdownMaps = deliverySummary.groups.map { g ->
-                    mapOf<String, Any>(
-                        "farmerUid" to (g.farmerUid ?: "agriconnect_hub"),
-                        "farmName" to g.farmName,
-                        "originCounty" to g.originCounty,
-                        "distanceKm" to g.distanceKm,
-                        "totalWeightKg" to g.totalWeightKg,
-                        "bulkDiscountPercent" to g.bulkDiscountPercent,
-                        "farmerCoversDelivery" to g.farmerCoversDelivery,
-                        "deliveryFeeKsh" to if (deliveryMethod == DeliveryMethod.PICKUP) 0L else g.buyerDeliveryFeeKsh,
-                    )
-                }
-
-                val orderRef = db.collection(FirestoreCollections.BUYER_ORDERS).document(orderId)
-                val orderPayload = mutableMapOf<String, Any>(
-                    "orderId" to orderId,
-                    "buyerUid" to uid,
-                    "buyerName" to cleanBuyerName,
-                    "items" to orderItemsMaps,
-                    "itemsSubtotalKsh" to itemsSubtotalKsh,
-                    "deliveryFeeKsh" to deliveryFeeKsh,
-                    "deliveryBreakdown" to breakdownMaps,
-                    "farmerUids" to realFarmerUids,
-                    "allFarmersAccepted" to realFarmerUids.isEmpty(),
-                    "hasFarmerRefusal" to false,
-                    "commissionTotalKsh" to deliverySummary.totalCommissionKsh,
-                    "totalKsh" to totalKsh,
-                    "deliveryAddress" to cleanAddress.take(300),
-                    "deliveryCounty" to deliveryCounty,
-                    "deliveryPhoneE164" to normalizedPhone,
-                    "deliveryMethod" to deliveryMethod.name,
-                    "status" to OrderFulfillmentStatus.ORDER_PLACED.name,
-                    "paymentStatus" to OrderPaymentState.UNPAID.name,
-                    "paymentPlan" to paymentPlan.name,
-                    "paymentChannel" to paymentChannel.name,
-                    "depositPercent" to safeDepositPct,
-                    "depositRequiredKsh" to depositRequired,
-                    "paidAmountKsh" to 0L,
-                    "balanceDueKsh" to totalKsh,
-                    "creditedAmountKsh" to 0L,
-                    "statusHistory" to listOf(
-                        mapOf(
-                            "status" to OrderFulfillmentStatus.ORDER_PLACED.name,
-                            "note" to "Order placed (Subtotal KSh ${KenyaFormatters.formatWholeKsh(itemsSubtotalKsh.toInt())} + Delivery KSh ${KenyaFormatters.formatWholeKsh(deliveryFeeKsh.toInt())}). Awaiting farmer acceptance & payment.",
-                            "changedAtMillis" to System.currentTimeMillis(),
-                        )
-                    ),
-                    "stockRestored" to false,
-                    "createdAt" to FieldValue.serverTimestamp(),
-                    "updatedAt" to FieldValue.serverTimestamp(),
+                val itemMap = mapOf<String, Any>(
+                    "listingId" to cartItem.listing.id,
+                    "name" to cartItem.listing.name,
+                    "grade" to cartItem.listing.grade.name,
+                    "unit" to cartItem.listing.unit,
+                    "quantity" to cartItem.quantity.toDouble(),
+                    "unitPriceKsh" to unitPrice,
+                    "lineTotalKsh" to lineTotal,
                 )
-                if (cleanNotes.isNotEmpty()) {
-                    orderPayload["deliveryNotes"] = cleanNotes
-                }
-                if (chequeBankDetails != null && chequeBankDetails.accountNumber.isNotBlank()) {
-                    orderPayload["chequeBankDetails"] = mapOf(
-                        "bankName" to chequeBankDetails.bankName.trim().take(100),
-                        "accountName" to chequeBankDetails.accountName.trim().take(100),
-                        "accountNumber" to chequeBankDetails.accountNumber.trim().take(60),
-                        "branch" to chequeBankDetails.branch.trim().take(80),
-                    )
-                }
-                tx.set(orderRef, orderPayload)
+                orderItemsMaps.add(itemMap)
 
-                // 3. CREATE per-farmer allocations (ONLY that farmer's ordered items, 5% commission, ZERO buyer phone/email!)
-                deliverySummary.groups.forEachIndexed { idx, group ->
-                    val fUid = group.farmerUid ?: return@forEachIndexed
-                    val groupItems = freshItemsByFarmer[group.farmerKey] ?: return@forEachIndexed
-                    val gross = groupItems.sumOf { (it["lineTotalKsh"] as? Long) ?: 0L }
-                    val commission = DeliveryCalculator.calculateCommissionKsh(gross)
-                    val netPayout = (gross - commission).coerceAtLeast(0L)
-                    val fee = if (deliveryMethod == DeliveryMethod.PICKUP) 0L else group.buyerDeliveryFeeKsh
-                    val allocId = "${orderId}_${fUid.take(20)}_$idx".replace(Regex("[^a-zA-Z0-9_\\-]"), "_")
-                    val allocRef = db.collection(FirestoreCollections.FARMER_ORDER_ALLOCATIONS).document(allocId)
-                    tx.set(
-                        allocRef,
-                        mapOf(
-                            "orderId" to orderId,
-                            "buyerUid" to uid,
-                            "farmerUid" to fUid,
-                            "farmName" to group.farmName,
-                            "originCounty" to group.originCounty,
-                            "deliveryCounty" to deliveryCounty,
-                            "deliveryMethod" to deliveryMethod.name,
-                            "distanceKm" to group.distanceKm,
-                            "totalWeightKg" to group.totalWeightKg,
-                            "items" to groupItems,
-                            "grossAmountKsh" to gross,
-                            "farmerCoversDelivery" to group.farmerCoversDelivery,
-                            "deliveryFeeKsh" to fee,
-                            "commissionRatePercent" to PLATFORM_COMMISSION_PERCENT,
-                            "commissionAmountKsh" to commission,
-                            "netFarmerPayoutKsh" to netPayout,
-                            "status" to AllocationStatus.PENDING_ACCEPTANCE.name,
-                            "invoiceIssued" to false,
-                            "payoutStatus" to "UNPAID",
-                            "taxNote" to "Each farmer is responsible for filing their own tax returns.",
-                            "createdAt" to FieldValue.serverTimestamp(),
-                            "updatedAt" to FieldValue.serverTimestamp(),
-                        )
-                    )
+                val farmerKey = cartItem.listing.farmerUid?.takeIf { it.isNotBlank() } ?: "agriconnect_hub"
+                freshItemsByFarmer.getOrPut(farmerKey) { mutableListOf() }.add(itemMap)
+            }
 
-                    // 4. QUEUE Email notification (always) + SMS (toggleable by Super Admin)
-                    val emailSummary = "New order $orderId: ${groupItems.size} item(s) totaling KSh ${KenyaFormatters.formatWholeKsh(gross.toInt())}. " +
-                        "Delivery: ${if (group.farmerCoversDelivery) "Farmer covers" else "Buyer pays KSh ${KenyaFormatters.formatWholeKsh(fee.toInt())}"}. " +
-                        "5% fee: KSh ${KenyaFormatters.formatWholeKsh(commission.toInt())}. Open Farmer Portal to accept or refuse."
-                    tx.set(
-                        db.collection(FirestoreCollections.NOTIFICATION_OUTBOX).document(),
-                        mapOf(
-                            "orderId" to orderId,
-                            "recipientUid" to fUid,
-                            "recipientRole" to "FARMER",
-                            "channel" to "EMAIL",
-                            "subject" to "New AgriConnect Order $orderId",
-                            "body" to emailSummary.take(1500),
-                            "status" to "QUEUED",
-                            "createdByUid" to uid,
-                            "createdAt" to FieldValue.serverTimestamp(),
-                        )
+            val deliveryFeeKsh = 0L
+            val totalKsh = itemsSubtotalKsh
+            val safeDepositPct = if (paymentPlan == PaymentPlan.DEPOSIT) depositPercent.coerceIn(1.0, 99.0) else 0.0
+            val depositRequired = if (paymentPlan == PaymentPlan.DEPOSIT) {
+                PaymentMath.calculateDepositRequiredKsh(totalKsh, safeDepositPct)
+            } else 0L
+
+            val realFarmerUids = deliverySummary.groups.mapNotNull { it.farmerUid }.distinct()
+            val breakdownMaps = deliverySummary.groups.map { g ->
+                mapOf<String, Any>(
+                    "farmerUid" to (g.farmerUid ?: "agriconnect_hub"),
+                    "farmName" to g.farmName,
+                    "originCounty" to g.originCounty,
+                    "distanceKm" to 0.0,
+                    "totalWeightKg" to g.totalWeightKg,
+                    "bulkDiscountPercent" to 0,
+                    "farmerCoversDelivery" to g.farmerCoversDelivery,
+                    "deliveryFeeKsh" to 0L,
+                )
+            }
+
+            // Single atomic writeBatch commit — 1 round trip instead of slow sequential transaction reads!
+            val batch = db.batch()
+            val orderRef = db.collection(FirestoreCollections.BUYER_ORDERS).document(orderId)
+            val orderPayload = mutableMapOf<String, Any>(
+                "orderId" to orderId,
+                "buyerUid" to uid,
+                "buyerName" to cleanBuyerName,
+                "items" to orderItemsMaps,
+                "itemsSubtotalKsh" to itemsSubtotalKsh,
+                "deliveryFeeKsh" to 0L,
+                "deliveryBreakdown" to breakdownMaps,
+                "farmerUids" to realFarmerUids,
+                "allFarmersAccepted" to realFarmerUids.isEmpty(),
+                "hasFarmerRefusal" to false,
+                "commissionTotalKsh" to deliverySummary.totalCommissionKsh,
+                "totalKsh" to totalKsh,
+                "deliveryAddress" to cleanAddress.take(300),
+                "deliveryCounty" to deliveryCounty,
+                "deliveryPhoneE164" to normalizedPhone,
+                "deliveryMethod" to deliveryMethod.name,
+                "status" to OrderFulfillmentStatus.ORDER_PLACED.name,
+                "paymentStatus" to OrderPaymentState.UNPAID.name,
+                "paymentPlan" to paymentPlan.name,
+                "paymentChannel" to paymentChannel.name,
+                "depositPercent" to safeDepositPct,
+                "depositRequiredKsh" to depositRequired,
+                "paidAmountKsh" to 0L,
+                "balanceDueKsh" to totalKsh,
+                "creditedAmountKsh" to 0L,
+                "statusHistory" to listOf(
+                    mapOf(
+                        "status" to OrderFulfillmentStatus.ORDER_PLACED.name,
+                        "note" to "Order placed (KSh ${KenyaFormatters.formatWholeKsh(totalKsh.toInt())}). Awaiting farmer acceptance & payment.",
+                        "changedAtMillis" to System.currentTimeMillis(),
                     )
-                    tx.set(
+                ),
+                "stockRestored" to false,
+                "createdAt" to FieldValue.serverTimestamp(),
+                "updatedAt" to FieldValue.serverTimestamp(),
+            )
+            if (cleanNotes.isNotEmpty()) {
+                orderPayload["deliveryNotes"] = cleanNotes
+            }
+            if (chequeBankDetails != null && chequeBankDetails.accountNumber.isNotBlank()) {
+                orderPayload["chequeBankDetails"] = mapOf(
+                    "bankName" to chequeBankDetails.bankName.trim().take(100),
+                    "accountName" to chequeBankDetails.accountName.trim().take(100),
+                    "accountNumber" to chequeBankDetails.accountNumber.trim().take(60),
+                    "branch" to chequeBankDetails.branch.trim().take(80),
+                )
+            }
+            batch.set(orderRef, orderPayload)
+
+            deliverySummary.groups.forEachIndexed { idx, group ->
+                val fUid = group.farmerUid ?: return@forEachIndexed
+                val groupItems = freshItemsByFarmer[group.farmerKey] ?: return@forEachIndexed
+                val gross = groupItems.sumOf { (it["lineTotalKsh"] as? Long) ?: 0L }
+                val commission = DeliveryCalculator.calculateCommissionKsh(gross)
+                val netPayout = (gross - commission).coerceAtLeast(0L)
+                val allocId = "${orderId}_${fUid.take(20)}_$idx".replace(Regex("[^a-zA-Z0-9_\\-]"), "_")
+                val allocRef = db.collection(FirestoreCollections.FARMER_ORDER_ALLOCATIONS).document(allocId)
+                batch.set(
+                    allocRef,
+                    mapOf(
+                        "orderId" to orderId,
+                        "buyerUid" to uid,
+                        "farmerUid" to fUid,
+                        "farmName" to group.farmName,
+                        "originCounty" to group.originCounty,
+                        "deliveryCounty" to deliveryCounty,
+                        "deliveryMethod" to deliveryMethod.name,
+                        "distanceKm" to 0.0,
+                        "totalWeightKg" to group.totalWeightKg,
+                        "items" to groupItems,
+                        "grossAmountKsh" to gross,
+                        "farmerCoversDelivery" to group.farmerCoversDelivery,
+                        "deliveryFeeKsh" to 0L,
+                        "commissionRatePercent" to PLATFORM_COMMISSION_PERCENT,
+                        "commissionAmountKsh" to commission,
+                        "netFarmerPayoutKsh" to netPayout,
+                        "status" to AllocationStatus.PENDING_ACCEPTANCE.name,
+                        "invoiceIssued" to false,
+                        "payoutStatus" to "UNPAID",
+                        "taxNote" to "Each farmer is responsible for filing their own tax returns.",
+                        "createdAt" to FieldValue.serverTimestamp(),
+                        "updatedAt" to FieldValue.serverTimestamp(),
+                    )
+                )
+
+                val emailSummary = "New order $orderId: ${groupItems.size} item(s) totaling KSh ${KenyaFormatters.formatWholeKsh(gross.toInt())}. " +
+                    "5% fee: KSh ${KenyaFormatters.formatWholeKsh(commission.toInt())}. Net payout: KSh ${KenyaFormatters.formatWholeKsh(netPayout.toInt())}. Open Farmer Portal to accept."
+                batch.set(
+                    db.collection(FirestoreCollections.NOTIFICATION_OUTBOX).document(),
+                    mapOf(
+                        "orderId" to orderId,
+                        "recipientUid" to fUid,
+                        "recipientRole" to "FARMER",
+                        "channel" to "EMAIL",
+                        "subject" to "New AgriConnect Order $orderId",
+                        "body" to emailSummary.take(1500),
+                        "status" to "QUEUED",
+                        "createdByUid" to uid,
+                        "createdAt" to FieldValue.serverTimestamp(),
+                    )
+                )
+                if (smsNotificationsEnabled) {
+                    batch.set(
                         db.collection(FirestoreCollections.NOTIFICATION_OUTBOX).document(),
                         mapOf(
                             "orderId" to orderId,
@@ -331,49 +317,48 @@ class OrderRepository(
                             "channel" to "SMS",
                             "subject" to "Order $orderId",
                             "body" to emailSummary.take(300),
-                            "status" to if (smsNotificationsEnabled) "QUEUED" else "SKIPPED_SMS_DISABLED",
+                            "status" to "QUEUED",
                             "createdByUid" to uid,
                             "createdAt" to FieldValue.serverTimestamp(),
                         )
                     )
                 }
+            }
 
-                // 5. Notify Admin/Staff via EMAIL outbox
-                tx.set(
-                    db.collection(FirestoreCollections.NOTIFICATION_OUTBOX).document(),
-                    mapOf(
-                        "orderId" to orderId,
-                        "recipientUid" to "admin",
-                        "recipientRole" to "ADMIN",
-                        "channel" to "EMAIL",
-                        "subject" to "New Order Placed: $orderId",
-                        "body" to "$cleanBuyerName placed order $orderId totaling KSh ${KenyaFormatters.formatWholeKsh(totalKsh.toInt())} (Delivery KSh ${KenyaFormatters.formatWholeKsh(deliveryFeeKsh.toInt())}).",
-                        "status" to "QUEUED",
-                        "createdByUid" to uid,
-                        "createdAt" to FieldValue.serverTimestamp(),
-                    )
+            batch.set(
+                db.collection(FirestoreCollections.NOTIFICATION_OUTBOX).document(),
+                mapOf(
+                    "orderId" to orderId,
+                    "recipientUid" to "admin",
+                    "recipientRole" to "ADMIN",
+                    "channel" to "EMAIL",
+                    "subject" to "New Order Placed: $orderId",
+                    "body" to "$cleanBuyerName placed order $orderId totaling KSh ${KenyaFormatters.formatWholeKsh(totalKsh.toInt())}.",
+                    "status" to "QUEUED",
+                    "createdByUid" to uid,
+                    "createdAt" to FieldValue.serverTimestamp(),
                 )
+            )
 
-                // 6. CREATE real-time in-app notification for buyer
-                val notifRef = db.collection(FirestoreCollections.BUYER_NOTIFICATIONS).document()
-                val dueNote = when (paymentPlan) {
-                    PaymentPlan.FULL -> "Total KSh ${KenyaFormatters.formatWholeKsh(totalKsh.toInt())} (incl. delivery KSh ${KenyaFormatters.formatWholeKsh(deliveryFeeKsh.toInt())}) via ${paymentChannel.displayLabel} (Ref: $orderId)."
-                    PaymentPlan.DEPOSIT -> "Deposit KSh ${KenyaFormatters.formatWholeKsh(depositRequired.toInt())} (${KenyaFormatters.formatQuantity(safeDepositPct)}%) due now (Ref: $orderId)."
-                    PaymentPlan.PAY_AFTER_DELIVERY -> "Approved Pay After Delivery — pay upon delivery (Ref: $orderId)."
-                }
-                tx.set(
-                    notifRef,
-                    mapOf(
-                        "buyerUid" to uid,
-                        "orderId" to orderId,
-                        "title" to "Order Placed",
-                        "message" to "Order $orderId placed. $dueNote",
-                        "type" to "ORDER_STATUS",
-                        "read" to false,
-                        "createdAt" to FieldValue.serverTimestamp(),
-                    )
+            val notifRef = db.collection(FirestoreCollections.BUYER_NOTIFICATIONS).document()
+            val dueNote = when (paymentPlan) {
+                PaymentPlan.FULL -> "Total KSh ${KenyaFormatters.formatWholeKsh(totalKsh.toInt())} via ${paymentChannel.displayLabel} (Ref: $orderId)."
+                PaymentPlan.DEPOSIT -> "Deposit KSh ${KenyaFormatters.formatWholeKsh(depositRequired.toInt())} (${KenyaFormatters.formatQuantity(safeDepositPct)}%) due now (Ref: $orderId)."
+                PaymentPlan.PAY_AFTER_DELIVERY -> "Approved Pay After Delivery — pay upon delivery (Ref: $orderId)."
+            }
+            batch.set(
+                notifRef,
+                mapOf(
+                    "buyerUid" to uid,
+                    "orderId" to orderId,
+                    "title" to "Order Placed",
+                    "message" to "Order $orderId placed. $dueNote",
+                    "type" to "ORDER_STATUS",
+                    "read" to false,
+                    "createdAt" to FieldValue.serverTimestamp(),
                 )
-            }.await()
+            )
+            batch.commit().await()
 
             Result.success(orderId)
         } catch (e: CancellationException) {

@@ -1578,6 +1578,8 @@ class AccountViewModel(
         availableQuantity: Double,
         shortDescription: String,
         farmerCoversDelivery: Boolean,
+        deliveryScope: String = if (farmerCoversDelivery) "COUNTRYWIDE" else "PICKUP_ONLY",
+        deliveryDestinations: String? = null,
         imageDataUrl: String?,
         onSaved: () -> Unit = {},
     ) {
@@ -1597,10 +1599,12 @@ class AccountViewModel(
                     availableQuantity = availableQuantity,
                     shortDescription = shortDescription,
                     farmerCoversDelivery = farmerCoversDelivery,
+                    deliveryScope = deliveryScope,
+                    deliveryDestinations = deliveryDestinations,
                     imageDataUrl = imageDataUrl,
                 ).fold(
                     onSuccess = {
-                        _feedback.value = AccountActionFeedback("Product published live to the marketplace! Pending admin verification badge.", false)
+                        _feedback.value = AccountActionFeedback("Product published live immediately! Buyers can see and order it now.", false)
                         onSaved()
                     },
                     onFailure = { err ->

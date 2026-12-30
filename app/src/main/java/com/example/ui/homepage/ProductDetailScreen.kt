@@ -277,11 +277,11 @@ fun ProductDetailScreen(
                                     )
                                 }
                                 Surface(
-                                    color = if (listing.farmerCoversDelivery) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceContainer,
+                                    color = if (listing.deliveryScope == "PICKUP_ONLY") MaterialTheme.colorScheme.surfaceContainer else MaterialTheme.colorScheme.primaryContainer,
                                     shape = RoundedCornerShape(8.dp),
                                 ) {
                                     Text(
-                                        text = if (listing.farmerCoversDelivery) "Farmer Covers Delivery" else "Buyer Pays Delivery",
+                                        text = listing.deliveryCoverageLabel(),
                                         style = MaterialTheme.typography.labelMedium,
                                         color = MaterialTheme.colorScheme.primary,
                                         modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
@@ -308,11 +308,7 @@ fun ProductDetailScreen(
                                             )
                                         }
                                         Text(
-                                            text = if (listing.farmerCoversDelivery) {
-                                                "Delivery: Free — seller caters for transport."
-                                            } else {
-                                                "Delivery: Calculated automatically by distance & weight at checkout (from KSh 100 per ≤2.5 km / ≤90 kg with 5% bulk discounts)."
-                                            },
+                                            text = "Delivery Coverage: ${listing.deliveryCoverageLabel()} (zero platform delivery fee added at checkout).",
                                             style = MaterialTheme.typography.bodySmall,
                                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                                         )

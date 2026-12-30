@@ -883,11 +883,11 @@ fun ProductListingCard(
                     }
 
                     Surface(
-                        color = if (listing.farmerCoversDelivery) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceContainer,
+                        color = if (listing.deliveryScope == "PICKUP_ONLY") MaterialTheme.colorScheme.surfaceContainer else MaterialTheme.colorScheme.primaryContainer,
                         shape = RoundedCornerShape(8.dp),
                     ) {
                         Text(
-                            text = if (listing.farmerCoversDelivery) "Free Delivery" else "Delivery Calc.",
+                            text = listing.deliveryCoverageLabel(),
                             style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.primary,
                             maxLines = 1,

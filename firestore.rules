@@ -241,6 +241,8 @@ service cloud.firestore {
              (!('farmName' in data) || data.farmName == null || (data.farmName is string && data.farmName.size() <= 100)) &&
              (!('farmerCounty' in data) || data.farmerCounty == null || (data.farmerCounty is string && data.farmerCounty.size() <= 40)) &&
              (!('farmerCoversDelivery' in data) || data.farmerCoversDelivery is bool) &&
+             (!('deliveryScope' in data) || data.deliveryScope in ['COUNTRYWIDE', 'SPECIFIC_DESTINATIONS', 'PICKUP_ONLY']) &&
+             (!('deliveryDestinations' in data) || data.deliveryDestinations == null || (data.deliveryDestinations is string && data.deliveryDestinations.size() <= 250)) &&
              (!('verificationStatus' in data) || data.verificationStatus in ['PENDING_VERIFICATION', 'VERIFIED', 'SUSPENDED']) &&
              (!('farmerListing' in data) || data.farmerListing is bool) &&
              data.active is bool &&
@@ -751,6 +753,7 @@ service cloud.firestore {
                          'name', 'category', 'grade', 'unit', 'approvedPriceKsh',
                          'availableQuantity', 'shortDescription', 'imageDataUrl',
                          'farmerUid', 'farmName', 'farmerCounty', 'farmerCoversDelivery',
+                         'deliveryScope', 'deliveryDestinations',
                          'verificationStatus', 'farmerListing',
                          'active', 'publishedAt', 'updatedAt'
                        ]) &&
@@ -760,7 +763,7 @@ service cloud.firestore {
                            isApprovedFarmer() &&
                            incoming().farmerUid == request.auth.uid &&
                            incoming().farmerListing == true &&
-                           incoming().verificationStatus == 'PENDING_VERIFICATION' &&
+                           incoming().verificationStatus in ['VERIFIED', 'PENDING_VERIFICATION'] &&
                            incoming().active == true &&
                            'farmName' in incoming() && incoming().farmName is string && incoming().farmName.size() >= 2 &&
                            'farmerCounty' in incoming() && incoming().farmerCounty is string && incoming().farmerCounty.size() >= 2 &&
@@ -779,6 +782,7 @@ service cloud.firestore {
                          'name', 'category', 'grade', 'unit', 'approvedPriceKsh',
                          'availableQuantity', 'shortDescription', 'imageDataUrl',
                          'farmerUid', 'farmName', 'farmerCounty', 'farmerCoversDelivery',
+                         'deliveryScope', 'deliveryDestinations',
                          'verificationStatus', 'farmerListing',
                          'active', 'publishedAt', 'updatedAt'
                        ]) &&
@@ -793,7 +797,8 @@ service cloud.firestore {
                            incoming().diff(existing()).affectedKeys().hasOnly([
                              'name', 'category', 'grade', 'unit', 'approvedPriceKsh',
                              'availableQuantity', 'shortDescription', 'imageDataUrl',
-                             'farmerCoversDelivery', 'active', 'updatedAt'
+                             'farmerCoversDelivery', 'deliveryScope', 'deliveryDestinations',
+                             'active', 'updatedAt'
                            ]) &&
                            'imageDataUrl' in incoming() && incoming().imageDataUrl is string && incoming().imageDataUrl.size() > 50
                          )

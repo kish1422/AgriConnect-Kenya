@@ -7,7 +7,7 @@ import {
   formatKsh,
   formatQty,
 } from "./constants.js";
-import { calculateCartDelivery } from "./delivery.js";
+import { calculateCartDelivery, deliveryCoverageLabel } from "./delivery.js";
 
 function gradeBadgeLabel(grade) {
   const g = String(grade || "STANDARD").toUpperCase();
@@ -83,8 +83,8 @@ export function renderHomeView(state) {
                   ${item.farmName ? `<strong>${escapeHtml(item.farmName)}</strong>${item.farmerCounty ? ` (${escapeHtml(item.farmerCounty)})` : ""} · ` : ""}${escapeHtml(categoryLabel(item.category))} · ${formatQty(stock)} ${escapeHtml(item.unit)} avail.
                 </p>
                 <div class="row-wrap" style="gap: 4px; margin: 4px 0;">
-                  <span class="badge ${item.farmerCoversDelivery ? "badge-green" : "badge-neutral"}">${item.farmerCoversDelivery ? "Free Delivery" : "Auto Delivery"}</span>
-                  <span class="badge ${item.verificationStatus === "PENDING_VERIFICATION" ? "badge-amber" : "badge-green"}">${item.verificationStatus === "PENDING_VERIFICATION" ? "Pending Check" : "Verified"}</span>
+                  <span class="badge ${item.deliveryScope === "PICKUP_ONLY" ? "badge-neutral" : "badge-green"}">${escapeHtml(deliveryCoverageLabel(item))}</span>
+                  <span class="badge ${item.verificationStatus === "SUSPENDED" ? "badge-red" : "badge-green"}">${item.verificationStatus === "SUSPENDED" ? "Suspended" : "Verified Farm"}</span>
                 </div>
                 <p class="product-price">KSh ${formatKsh(item.approvedPriceKsh)} <span class="product-unit">/ ${escapeHtml(item.unit)}</span></p>
                 <div class="row" style="gap: 6px; margin-top: 6px;">
@@ -246,9 +246,11 @@ export function renderProductModalHtml(product, state) {
             ${isFav ? "♥ Saved" : "♡ Save"}
           </button>
         </div>
-        <p class="muted">${escapeHtml(product.shortDescription || "Quality-checked Kenyan farm produce verified by the AgriConnect team.")}</p>
-        <div class="card-subtle small">
-          Verified after farmer upload and quality inspection before listing live.
+        <p class="muted">${escapeHtml(product.shortDescription || "Quality-checked Kenyan farm produce from a verified farmer.")}</p>
+        <div class="card-subtle small stack" style="gap: 4px;">
+          ${product.farmName ? `<p><strong>Farm:</strong> ${escapeHtml(product.farmName)}${product.farmerCounty ? ` (${escapeHtml(product.farmerCounty)})` : ""}</p>` : ""}
+          <p><strong>Delivery Coverage:</strong> ${escapeHtml(deliveryCoverageLabel(product))}</p>
+          <p class="muted">Zero platform delivery fee added at checkout.</p>
         </div>
         <form id="product-add-form" class="row" data-product-id="${escapeHtml(product.id)}" novalidate style="gap: 8px; flex-wrap: wrap;">
           <div class="field" style="width: 110px;">
@@ -279,8 +281,7 @@ export function renderCartModalHtml(state) {
     defaultCounty
   );
   const subtotal = deliveryCalc.itemsSubtotalKsh;
-  const deliveryFee = deliveryCalc.totalBuyerDeliveryFeeKsh;
-  const grandTotal = deliveryCalc.grandTotalKsh;
+  const grandTotal = subtotal;
 
   const linesHtml = state.cart.length
     ? state.cart
@@ -292,7 +293,7 @@ export function renderCartModalHtml(state) {
                 <p class="bold">${escapeHtml(item.listing.name)}</p>
                 <p class="muted small">
                   ${item.listing.farmName ? `${escapeHtml(item.listing.farmName)} (${escapeHtml(item.listing.farmerCounty || "Nairobi")}) · ` : ""}
-                  KSh ${formatKsh(item.listing.approvedPriceKsh)} / ${escapeHtml(item.listing.unit)} · ${item.listing.farmerCoversDelivery ? "Free Delivery" : "Buyer Pays Delivery"}
+                  KSh ${formatKsh(item.listing.approvedPriceKsh)} / ${escapeHtml(item.listing.unit)} · ${escapeHtml(deliveryCoverageLabel(item.listing))}
                 </p>
                 <p class="small bold" style="color: var(--forest); margin-top: 2px;">Line: KSh ${formatKsh(lineTotal)}</p>
               </div>
@@ -318,16 +319,6 @@ export function renderCartModalHtml(state) {
         .join("")
     : `<div class="card-subtle" style="text-align: center; padding: 20px;"><p class="muted">Your cart is empty. Browse fresh produce to add items.</p></div>`;
 
-  const breakdownHtml = deliveryCalc.groups
-    .map(
-      (g) => `
-      <div class="row-between small">
-        <span>${escapeHtml(g.farmName)} (${escapeHtml(g.originCounty)} → ${escapeHtml(defaultCounty)}, ~${g.distanceKm} km, ${g.totalWeightKg} kg${g.bulkDiscountPercent > 0 ? `, -${g.bulkDiscountPercent}% bulk` : ""})</span>
-        <strong>${g.farmerCoversDelivery ? "FREE" : `KSh ${formatKsh(g.buyerDeliveryFeeKsh)}`}</strong>
-      </div>`
-    )
-    .join("");
-
   const countyOptions = KENYAN_COUNTIES.map(
     (c) => `<option value="${escapeHtml(c)}" ${c === defaultCounty ? "selected" : ""}>${escapeHtml(c)}</option>`
   ).join("");
@@ -336,9 +327,8 @@ export function renderCartModalHtml(state) {
     ? `
       <div class="card-subtle small stack" style="gap: 4px;">
         <p class="bold" style="color: var(--forest);">Official Payment Instructions</p>
-        ${cfg.paybillNumber ? `<p>M-Pesa Paybill: <strong>${escapeHtml(cfg.paybillNumber)}</strong>${cfg.accountRefHint ? ` · Account: <strong>${escapeHtml(cfg.accountRefHint)}</strong>` : ""}</p>` : ""}
-        ${cfg.tillNumber ? `<p>M-Pesa Till: <strong>${escapeHtml(cfg.tillNumber)}</strong></p>` : ""}
-        ${cfg.bankName ? `<p>Bank: <strong>${escapeHtml(cfg.bankName)}</strong>${cfg.bankAccountNumber ? ` · A/C: <strong>${escapeHtml(cfg.bankAccountNumber)}</strong>` : ""}</p>` : ""}
+        ${cfg.paybillNumber ? `<p>M-Pesa Paybill: <strong>${escapeHtml(cfg.paybillNumber)}</strong>${cfg.paybillAccountName ? ` · Name: <strong>${escapeHtml(cfg.paybillAccountName)}</strong>` : ""}</p>` : ""}
+        ${cfg.bankName ? `<p>Bank: <strong>${escapeHtml(cfg.bankName)}</strong>${cfg.bankBranch ? ` (${escapeHtml(cfg.bankBranch)})` : ""}${cfg.bankAccountNumber ? ` · A/C: <strong>${escapeHtml(cfg.bankAccountNumber)}</strong>` : ""}</p>` : ""}
       </div>
     `
     : `
@@ -362,8 +352,8 @@ export function renderCartModalHtml(state) {
             ? `
           <div class="card-subtle stack" style="gap: 6px; border-color: var(--forest);">
             <div class="row-between small"><span>Items Subtotal</span><strong>KSh ${formatKsh(subtotal)}</strong></div>
-            ${breakdownHtml}
-            <div class="row-between small"><span>Gross Delivery Fee</span><strong>${deliveryFee === 0 ? "FREE (covered by farmer)" : `KSh ${formatKsh(deliveryFee)}`}</strong></div>
+            <div class="row-between small"><span>Platform Delivery Fee</span><strong>KSh 0 (No fee charged)</strong></div>
+            <p class="muted small">Delivery is arranged directly according to each verified farmer's listed coverage.</p>
             <div class="row-between" style="border-top: 1px solid var(--line); padding-top: 6px;">
               <span class="bold">Grand Total</span>
               <span style="font-size: 1.25rem; font-weight: 800; color: var(--forest);">KSh ${formatKsh(grandTotal)}</span>
@@ -390,7 +380,7 @@ export function renderCartModalHtml(state) {
                   <input id="co-address" name="deliveryAddress" class="input" placeholder="Estate, street, building or town" required />
                 </div>
                 <div class="field">
-                  <label for="co-county">Delivery County (auto-recalculates delivery)</label>
+                  <label for="co-county">Delivery County</label>
                   <select id="co-county" name="deliveryCounty" class="select" data-action="checkout-county-change">${countyOptions}</select>
                 </div>
                 <div class="field">

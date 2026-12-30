@@ -621,6 +621,8 @@ fun AdminPortalScreen(
                             isBusy = isBusy,
                             onToggleLiveMode = onToggleLiveMode,
                             onToggleSmsNotifications = onToggleSmsNotifications,
+                            paymentConfig = paymentConfig,
+                            onSavePaymentConfig = onSavePaymentConfig,
                             onSaveVaultEndpoint = onSaveVaultEndpoint,
                             onSaveIntegration = onSaveIntegration,
                         )

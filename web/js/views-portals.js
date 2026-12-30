@@ -14,6 +14,7 @@ import {
   calculateProductPricing,
 } from "./constants.js";
 import { isValidJpegDataUrl } from "./image-util.js";
+import { deliveryCoverageLabel } from "./delivery.js";
 import {
   renderAdminOverviewTab,
   renderAdminAnalyticsTab,
@@ -307,7 +308,7 @@ export function renderFarmerPortal(state) {
                   .map((i) => `<p class="small">• ${formatQty(i.quantity)} ${escapeHtml(i.unit)} × <strong>${escapeHtml(i.name)}</strong> — KSh ${formatKsh(i.lineTotalKsh)}</p>`)
                   .join("")}
                 <p class="small bold" style="color: var(--forest);">
-                  ${a.farmerCoversDelivery ? `Delivery: YOU handle delivery to ${escapeHtml(a.deliveryCounty)} (~${a.distanceKm} km)` : `Delivery: Buyer pays KSh ${formatKsh(a.deliveryFeeKsh)} (${escapeHtml(a.deliveryCounty)}, ~${a.distanceKm} km)`}
+                  ${a.farmerCoversDelivery ? `Delivery: Farm delivers to ${escapeHtml(a.deliveryCounty)}` : `Delivery: Farm pickup / buyer arranges directly (${escapeHtml(a.deliveryCounty)})`}
                 </p>
                 <p class="small">Gross: <strong>KSh ${formatKsh(a.grossAmountKsh)}</strong> · 5% Fee: <strong>−KSh ${formatKsh(a.commissionAmountKsh)}</strong> · Net Owed: <strong>KSh ${formatKsh(a.netFarmerPayoutKsh)}</strong></p>
                 <p class="muted small">Payout: ${escapeHtml(a.payoutStatus || "UNPAID")}${a.payoutRef ? ` (Ref: ${escapeHtml(a.payoutRef)})` : ""}</p>
@@ -358,8 +359,8 @@ export function renderFarmerPortal(state) {
           </div>
 
           <form id="farmer-direct-listing-form" class="card" novalidate>
-            <h3>List Product Directly on Marketplace</h3>
-            <p class="muted small">Shown publicly under <strong>${escapeHtml(profile?.farmName || "Your Farm")} (${escapeHtml(profile?.county || "")})</strong>. Picture upload is <strong>mandatory</strong>.</p>
+            <h3>Publish Product Directly Live</h3>
+            <p class="muted small">Verified farmers publish <strong>immediately live</strong> — buyers see your product right away with no waiting for admin approval. Listed under <strong>${escapeHtml(profile?.farmName || "Your Farm")} (${escapeHtml(profile?.county || "")})</strong>. Photo is <strong>mandatory</strong>.</p>
             <div class="form-grid">
               <div class="field">
                 <label for="fd-name">Product Name *</label>
@@ -385,15 +386,23 @@ export function renderFarmerPortal(state) {
                 <label for="fd-price">Selling Price per Unit (KSh) *</label>
                 <input id="fd-price" name="priceKsh" type="number" min="1" class="input" value="${escapeHtml(directDraft.priceKsh || "")}" required />
               </div>
+              <div class="field">
+                <label for="fd-delivery-scope">Delivery Coverage</label>
+                <select id="fd-delivery-scope" name="deliveryScope" class="select">
+                  <option value="COUNTRYWIDE" ${(directDraft.deliveryScope || "COUNTRYWIDE") === "COUNTRYWIDE" ? "selected" : ""}>Delivers Countrywide</option>
+                  <option value="SPECIFIC_DESTINATIONS" ${directDraft.deliveryScope === "SPECIFIC_DESTINATIONS" ? "selected" : ""}>Specific Destinations Only</option>
+                  <option value="PICKUP_ONLY" ${directDraft.deliveryScope === "PICKUP_ONLY" ? "selected" : ""}>Farm Pickup Only</option>
+                </select>
+              </div>
+              <div class="field">
+                <label for="fd-delivery-dest">Specific Destinations (if chosen)</label>
+                <input id="fd-delivery-dest" name="deliveryDestinations" class="input" placeholder="e.g. Nairobi, Kiambu, Nakuru" value="${escapeHtml(directDraft.deliveryDestinations || "")}" />
+              </div>
             </div>
             <div class="field">
               <label for="fd-desc">Short Description</label>
               <textarea id="fd-desc" name="shortDescription" class="textarea" placeholder="Harvest quality, packaging, freshness notes…">${escapeHtml(directDraft.shortDescription || "")}</textarea>
             </div>
-            <label class="switch-row small">
-              <span><strong>I cater for delivery</strong> (buyers see Free Delivery; otherwise system charges buyer automatically)</span>
-              <input type="checkbox" name="farmerCoversDelivery" ${directDraft.farmerCoversDelivery ? "checked" : ""} />
-            </label>
             <div class="image-upload-box">
               <label for="fd-image-input" class="small bold">Product Photo (MANDATORY) *</label>
               <input id="fd-image-input" type="file" accept="image/*" class="input" />
@@ -406,7 +415,7 @@ export function renderFarmerPortal(state) {
                   : `<p class="small danger-text">Upload a clear daylight photo of your produce to enable publishing.</p>`
               }
             </div>
-            <button type="submit" class="btn btn-primary" ${state.busy || !directImg ? "disabled" : ""}>${directImg ? "Publish Product Live" : "Upload Photo First to Publish"}</button>
+            <button type="submit" class="btn btn-primary" ${state.busy || !directImg ? "disabled" : ""}>${directImg ? "Publish Live Immediately" : "Upload Photo First to Publish"}</button>
           </form>
 
           ${
@@ -418,9 +427,9 @@ export function renderFarmerPortal(state) {
                   <div class="card row-between" style="flex-wrap: wrap;">
                     <div>
                       <p class="bold">${escapeHtml(p.name)} (Grade ${escapeHtml(p.grade)})</p>
-                      <p class="small muted">KSh ${formatKsh(p.approvedPriceKsh)} / ${escapeHtml(p.unit)} · ${formatQty(p.availableQuantity)} avail. · ${p.farmerCoversDelivery ? "Free Delivery" : "Buyer Pays Delivery"}</p>
+                      <p class="small muted">KSh ${formatKsh(p.approvedPriceKsh)} / ${escapeHtml(p.unit)} · ${formatQty(p.availableQuantity)} avail. · ${escapeHtml(deliveryCoverageLabel(p))}</p>
                     </div>
-                    <span class="badge ${p.verificationStatus === "SUSPENDED" ? "badge-red" : p.verificationStatus === "VERIFIED" ? "badge-green" : "badge-amber"}">${escapeHtml((p.verificationStatus || "PENDING_VERIFICATION").replace(/_/g, " "))}</span>
+                    <span class="badge ${p.verificationStatus === "SUSPENDED" ? "badge-red" : "badge-green"}">${escapeHtml(p.verificationStatus === "SUSPENDED" ? "SUSPENDED" : "LIVE · VERIFIED")}</span>
                   </div>`
                    )
                    .join("")}`
@@ -655,7 +664,7 @@ export function renderAdminPortal(state) {
                     <span class="badge badge-neutral">${escapeHtml(item.grade)}</span>
                   </div>
                   <p class="small"><strong>KSh ${formatKsh(item.approvedPriceKsh)}</strong> / ${escapeHtml(item.unit)} · ${formatQty(item.availableQuantity)} avail. · ${escapeHtml(categoryLabel(item.category))}</p>
-                  ${item.farmName ? `<p class="small muted">Farm: <strong>${escapeHtml(item.farmName)}</strong> (${escapeHtml(item.farmerCounty || "")}) · ${item.farmerCoversDelivery ? "Farmer covers delivery" : "Buyer pays delivery"}</p>` : ""}
+                  ${item.farmName ? `<p class="small muted">Farm: <strong>${escapeHtml(item.farmName)}</strong> (${escapeHtml(item.farmerCounty || "")}) · ${escapeHtml(deliveryCoverageLabel(item))}</p>` : ""}
                   <p class="muted small" style="margin-top: 3px;">${escapeHtml(profitLine)}</p>
                 </div>
               </div>
@@ -882,7 +891,7 @@ export function renderAdminPortal(state) {
                     <div>
                       <p class="bold">${escapeHtml(o.orderId)} — ${escapeHtml(o.buyerName || "")}</p>
                       <p class="muted small">${escapeHtml(o.deliveryCounty || "")} · ${escapeHtml(o.deliveryPhoneE164 || "")} · ${escapeHtml(o.deliveryAddress || "")}</p>
-                      <p class="small bold" style="color: var(--forest);">KSh ${formatKsh(o.totalKsh)} (Delivery: KSh ${formatKsh(o.deliveryFeeKsh || 0)}) · ${(o.items || []).length} item(s) · <strong>${escapeHtml(o.paymentStatus || "UNPAID")}</strong></p>
+                      <p class="small bold" style="color: var(--forest);">KSh ${formatKsh(o.totalKsh)} · ${(o.items || []).length} item(s) · <strong>${escapeHtml(o.paymentStatus || "UNPAID")}</strong></p>
                     </div>
                     <div class="row-wrap" style="gap: 6px;">
                       <span class="badge ${statusBadgeClass(o.status)}">${escapeHtml(orderStatusLabel(o.status))}</span>

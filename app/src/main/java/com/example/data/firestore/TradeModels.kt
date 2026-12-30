@@ -142,6 +142,8 @@ data class PublicCatalogDoc(
     val farmName: String? = null,
     val farmerCounty: String? = null,
     val farmerCoversDelivery: Boolean = false,
+    val deliveryScope: String = "COUNTRYWIDE",
+    val deliveryDestinations: String? = null,
     val verificationStatus: String = "VERIFIED",
     val farmerListing: Boolean = false,
     val active: Boolean = false,
@@ -173,6 +175,8 @@ data class PublicCatalogDoc(
             farmName = farmName,
             farmerCounty = farmerCounty,
             farmerCoversDelivery = farmerCoversDelivery,
+            deliveryScope = deliveryScope,
+            deliveryDestinations = deliveryDestinations,
             verificationStatus = verificationStatus,
             farmerListing = farmerListing,
         )

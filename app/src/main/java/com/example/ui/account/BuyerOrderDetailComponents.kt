@@ -99,7 +99,7 @@ fun BuyerOrderDetailDialog(
                 verticalArrangement = Arrangement.spacedBy(10.dp),
             ) {
                 Text("Status: ${order.parsedStatus.displayLabel} • Payment: ${order.parsedPaymentStatus.displayLabel}", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary)
-                Text("Subtotal: KSh ${KenyaFormatters.formatWholeKsh(order.effectiveSubtotalKsh.toInt())} + Delivery: KSh ${KenyaFormatters.formatWholeKsh(order.deliveryFeeKsh.toInt())}", style = MaterialTheme.typography.bodySmall)
+                Text("Subtotal: KSh ${KenyaFormatters.formatWholeKsh(order.effectiveSubtotalKsh.toInt())} • Delivery Fee: KSh 0", style = MaterialTheme.typography.bodySmall)
                 Text("Grand Total: KSh ${KenyaFormatters.formatWholeKsh(order.totalKsh.toInt())} • Balance: KSh ${KenyaFormatters.formatWholeKsh(order.effectiveBalanceDueKsh.toInt())}", style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold))
 
                 // Farmer Acceptance Status
@@ -134,7 +134,7 @@ fun BuyerOrderDetailDialog(
                 if (allFarmersAccepted) {
                     Button(
                         onClick = {
-                            val pdf = FiscalPdfGenerator.generateOrderInvoicePdf(context, order)
+                            val pdf = FiscalPdfGenerator.generateOrderInvoicePdf(context, order, paymentConfig)
                             FiscalPdfGenerator.shareOrOpenPdf(context, pdf, "Invoice ${order.orderId}")
                         },
                         modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
@@ -157,7 +157,7 @@ fun BuyerOrderDetailDialog(
                 orderReceipts.forEach { rcpt ->
                     OutlinedButton(
                         onClick = {
-                            val pdf = FiscalPdfGenerator.generateReceiptPdf(context, rcpt)
+                            val pdf = FiscalPdfGenerator.generateReceiptPdf(context, rcpt, paymentConfig)
                             FiscalPdfGenerator.shareOrOpenPdf(context, pdf, "Receipt ${rcpt.receiptNumber}")
                         },
                         modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),

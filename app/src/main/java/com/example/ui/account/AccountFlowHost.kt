@@ -419,7 +419,7 @@ private fun AuthenticatedAccountPortal(
                         },
                         myCatalogListings = state.myCatalogListings,
                         farmerAllocations = state.farmerAllocations,
-                        onPublishDirectProduct = { farmName, county, name, category, grade, unit, price, qty, desc, coversDelivery, imageDataUrl ->
+                        onPublishDirectProduct = { farmName, county, name, category, grade, unit, price, qty, desc, deliveryScope, deliveryDestinations, imageDataUrl ->
                             accountViewModel.publishFarmerProduct(
                                 existingListingId = null,
                                 farmName = farmName,
@@ -431,7 +431,9 @@ private fun AuthenticatedAccountPortal(
                                 priceKsh = price,
                                 availableQuantity = qty,
                                 shortDescription = desc,
-                                farmerCoversDelivery = coversDelivery,
+                                farmerCoversDelivery = deliveryScope != "PICKUP_ONLY",
+                                deliveryScope = deliveryScope,
+                                deliveryDestinations = deliveryDestinations,
                                 imageDataUrl = imageDataUrl,
                             )
                         },
