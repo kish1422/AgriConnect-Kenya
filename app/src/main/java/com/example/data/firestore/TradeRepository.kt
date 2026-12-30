@@ -677,6 +677,7 @@ class TradeRepository(
      */
     suspend fun publishFarmerProduct(
         existingListingId: String? = null,
+        existingInitialQuantity: Double = 0.0,
         farmName: String,
         farmerCounty: String,
         name: String,
@@ -689,6 +690,10 @@ class TradeRepository(
         farmerCoversDelivery: Boolean,
         deliveryScope: String = if (farmerCoversDelivery) "COUNTRYWIDE" else "PICKUP_ONLY",
         deliveryDestinations: String? = null,
+        pickupOutletId: String? = null,
+        pickupOutletName: String? = null,
+        pickupOutletCounty: String? = null,
+        pickupOutletAddress: String? = null,
         imageDataUrl: String?,
     ): Result<String> {
         val cleanName = name.trim()
@@ -713,6 +718,11 @@ class TradeRepository(
                     "Enter the towns or counties you deliver to."
                 }
             }
+            if (safeScope == "PICKUP_ONLY") {
+                require(!pickupOutletId.isNullOrBlank() && !pickupOutletName.isNullOrBlank()) {
+                    "Select a designated AgriConnect pickup outlet for buyer collection."
+                }
+            }
             val safeImageUrl = ImageCompressor.sanitizeJpegDataUrl(imageDataUrl)
                 ?: throw IllegalArgumentException("Product photo is mandatory. Please select or take a picture first.")
             val cleanDesc = shortDescription.trim().take(400).ifBlank {
@@ -728,6 +738,7 @@ class TradeRepository(
                     "unit" to cleanUnit,
                     "approvedPriceKsh" to priceKsh.toLong(),
                     "availableQuantity" to availableQuantity,
+                    "initialQuantity" to availableQuantity,
                     "shortDescription" to cleanDesc,
                     "imageDataUrl" to safeImageUrl,
                     "farmerUid" to farmerUid,
@@ -744,8 +755,15 @@ class TradeRepository(
                 if (!safeDestinations.isNullOrBlank()) {
                     payload["deliveryDestinations"] = safeDestinations
                 }
+                if (safeScope == "PICKUP_ONLY") {
+                    payload["pickupOutletId"] = pickupOutletId!!.trim().take(100)
+                    payload["pickupOutletName"] = pickupOutletName!!.trim().take(120)
+                    payload["pickupOutletCounty"] = pickupOutletCounty.orEmpty().trim().take(40)
+                    payload["pickupOutletAddress"] = pickupOutletAddress.orEmpty().trim().take(250)
+                }
                 ref.set(payload).await()
             } else {
+                val nextInitial = maxOf(existingInitialQuantity, availableQuantity)
                 val payload = mutableMapOf<String, Any>(
                     "name" to cleanName,
                     "category" to category.name,
@@ -753,6 +771,7 @@ class TradeRepository(
                     "unit" to cleanUnit,
                     "approvedPriceKsh" to priceKsh.toLong(),
                     "availableQuantity" to availableQuantity,
+                    "initialQuantity" to nextInitial,
                     "shortDescription" to cleanDesc,
                     "imageDataUrl" to safeImageUrl,
                     "farmerCoversDelivery" to (safeScope != "PICKUP_ONLY"),
@@ -763,6 +782,12 @@ class TradeRepository(
                 if (!safeDestinations.isNullOrBlank()) {
                     payload["deliveryDestinations"] = safeDestinations
                 }
+                if (safeScope == "PICKUP_ONLY") {
+                    payload["pickupOutletId"] = pickupOutletId!!.trim().take(100)
+                    payload["pickupOutletName"] = pickupOutletName!!.trim().take(120)
+                    payload["pickupOutletCounty"] = pickupOutletCounty.orEmpty().trim().take(40)
+                    payload["pickupOutletAddress"] = pickupOutletAddress.orEmpty().trim().take(250)
+                }
                 ref.update(payload).await()
             }
             Result.success(listingId)
@@ -770,6 +795,22 @@ class TradeRepository(
             throw e
         } catch (e: Exception) {
             handleFirestoreError(e, OperationType.WRITE, catalogPath)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun deleteFarmerProduct(listingId: String): Result<Unit> {
+        val cleanId = listingId.trim()
+        val catalogPath = "${FirestoreCollections.PUBLIC_CATALOG}/$cleanId"
+        return try {
+            requireUserId()
+            require(cleanId.isNotBlank()) { "Listing ID is missing." }
+            db.collection(FirestoreCollections.PUBLIC_CATALOG).document(cleanId).delete().await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.DELETE, catalogPath)
             Result.failure(e)
         }
     }

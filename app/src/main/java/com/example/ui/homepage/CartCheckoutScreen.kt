@@ -87,6 +87,7 @@ fun CartCheckoutScreen(
     defaultBuyerName: String,
     isPlacingOrder: Boolean,
     lastPlacedOrderId: String?,
+    lastPlacedPaymentAccountCode: String? = null,
     feedback: MarketplaceFeedback?,
     onDismissFeedback: () -> Unit,
     onUpdateQuantity: (String, Int) -> Unit,
@@ -120,10 +121,45 @@ fun CartCheckoutScreen(
     var bankAcctNum by remember(defaultBankAccountNumber) { mutableStateOf(defaultBankAccountNumber) }
     var bankBranch by remember(defaultBankBranch) { mutableStateOf(defaultBankBranch) }
 
+    val lockedPickupItems = remember(cartItems) {
+        cartItems.filter { it.listing.deliveryScope == "PICKUP_ONLY" }
+    }
+    val isPickupLocked = lockedPickupItems.isNotEmpty()
+    val allowedCounties = remember(cartItems) {
+        val restricted = cartItems.filter {
+            it.listing.deliveryScope == "SPECIFIC_DESTINATIONS" && !it.listing.deliveryDestinations.isNullOrBlank()
+        }
+        if (restricted.isEmpty()) {
+            KenyaFormatters.kenyanCounties
+        } else {
+            val matched = restricted.map { item ->
+                val tokens = item.listing.deliveryDestinations.orEmpty()
+                    .split(",", ";", "/")
+                    .map { it.trim().lowercase() }
+                    .filter { it.isNotBlank() }
+                KenyaFormatters.kenyanCounties.filter { c ->
+                    val cl = c.lowercase()
+                    tokens.any { cl.contains(it) || it.contains(cl) }
+                }.toSet()
+            }.reduceOrNull { acc, s -> if (acc.intersect(s).isNotEmpty()) acc.intersect(s) else acc }
+            if (!matched.isNullOrEmpty()) KenyaFormatters.kenyanCounties.filter { it in matched }
+            else KenyaFormatters.kenyanCounties
+        }
+    }
+    val isCountyRestricted = allowedCounties.size < KenyaFormatters.kenyanCounties.size
+
+    androidx.compose.runtime.LaunchedEffect(isPickupLocked) {
+        if (isPickupLocked) deliveryMethod = DeliveryMethod.PICKUP
+    }
+    androidx.compose.runtime.LaunchedEffect(allowedCounties) {
+        if (county !in allowedCounties && allowedCounties.isNotEmpty()) {
+            county = allowedCounties.first()
+        }
+    }
+
     val deliverySummary = remember(cartItems, county) {
         DeliveryCalculator.calculateCartDelivery(cartItems, county)
     }
-    val effectiveDeliveryFee = 0L
     val grandTotalKsh = deliverySummary.itemsSubtotalKsh
     val depositDueKsh = remember(grandTotalKsh, paymentConfig.defaultDepositPercent) {
         if (grandTotalKsh > 0L) {
@@ -216,6 +252,36 @@ fun CartCheckoutScreen(
                                 style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
                                 color = OnFreshGreenContainer,
                             )
+                            if (!lastPlacedPaymentAccountCode.isNullOrBlank()) {
+                                Surface(
+                                    color = MaterialTheme.colorScheme.surface,
+                                    shape = MaterialTheme.shapes.small,
+                                    border = BorderStroke(1.dp, FreshGreen),
+                                ) {
+                                    Column(
+                                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp),
+                                        horizontalAlignment = Alignment.CenterHorizontally,
+                                    ) {
+                                        Text(
+                                            text = "M-PESA PAYBILL ACCOUNT NUMBER",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        )
+                                        Text(
+                                            text = lastPlacedPaymentAccountCode,
+                                            style = MaterialTheme.typography.headlineSmall.copy(fontWeight = FontWeight.Bold),
+                                            color = FreshGreen,
+                                            modifier = Modifier.testTag("placed_order_account_code"),
+                                        )
+                                        val pbText = paymentConfig.paybillNumber.ifBlank { "Pending Admin Setup" }
+                                        Text(
+                                            text = "Paybill: $pbText",
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        )
+                                    }
+                                }
+                            }
                             Text(
                                 text = "Stock was reduced immediately. Status updates and notifications appear in real time inside your Buyer Account.",
                                 style = MaterialTheme.typography.bodySmall,
@@ -418,10 +484,30 @@ fun CartCheckoutScreen(
                                         .fillMaxWidth()
                                         .testTag("checkout_address_input"),
                                 )
-                                CountyDropdownField(
-                                    selectedCounty = county,
-                                    onCountySelected = { county = it },
-                                )
+                                if (isCountyRestricted) {
+                                    HonestNoticeBox(
+                                        text = "Delivery county is locked to the farmer's approved destinations: ${allowedCounties.joinToString(", ")}.",
+                                        isWarning = true,
+                                    )
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                    ) {
+                                        allowedCounties.forEach { allowed ->
+                                            FilterChip(
+                                                selected = county == allowed,
+                                                onClick = { county = allowed },
+                                                label = { Text(allowed) },
+                                                modifier = Modifier.heightIn(min = 48.dp),
+                                            )
+                                        }
+                                    }
+                                } else {
+                                    CountyDropdownField(
+                                        selectedCounty = county,
+                                        onCountySelected = { county = it },
+                                    )
+                                }
                                 OutlinedTextField(
                                     value = phone,
                                     onValueChange = { phone = it },
@@ -438,6 +524,20 @@ fun CartCheckoutScreen(
                                     style = MaterialTheme.typography.labelMedium,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 )
+                                if (isPickupLocked) {
+                                    val outletsSummary = lockedPickupItems.mapNotNull { item ->
+                                        item.listing.pickupOutletName?.let { outletName ->
+                                            val addr = listOfNotNull(item.listing.pickupOutletCounty, item.listing.pickupOutletAddress)
+                                                .filter { it.isNotBlank() }.joinToString(" • ")
+                                            "${item.listing.name}: $outletName${if (addr.isNotBlank()) " ($addr)" else ""}"
+                                        }
+                                    }.distinct().joinToString("\n")
+                                    HonestNoticeBox(
+                                        text = "Locked to Outlet Pickup because a cart item is Pickup Only." +
+                                            if (outletsSummary.isNotBlank()) "\n$outletsSummary" else "",
+                                        isWarning = true,
+                                    )
+                                }
                                 Row(
                                     modifier = Modifier
                                         .fillMaxWidth()
@@ -445,9 +545,11 @@ fun CartCheckoutScreen(
                                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                                 ) {
                                     DeliveryMethod.entries.forEach { method ->
+                                        val enabled = !isPickupLocked || method == DeliveryMethod.PICKUP
                                         FilterChip(
                                             selected = deliveryMethod == method,
-                                            onClick = { deliveryMethod = method },
+                                            enabled = enabled,
+                                            onClick = { if (enabled) deliveryMethod = method },
                                             label = { Text(method.displayLabel) },
                                             modifier = Modifier
                                                 .heightIn(min = 48.dp)
@@ -528,9 +630,18 @@ fun CartCheckoutScreen(
                                 }
 
                                 val channelInstructions = if (paymentChannel == PaymentChannel.MPESA_PAYBILL) {
-                                    "M-Pesa Paybill: ${paymentConfig.paybillNumber} (${paymentConfig.paybillAccountName}) • Account Ref: your unique Order ID. You can also forward your M-Pesa confirmation SMS inside Buyer Portal if auto-confirm fails."
+                                    if (paymentConfig.paybillNumber.isBlank()) {
+                                        "M-Pesa Paybill number is pending admin setup. After placing your order, you will receive a unique 7-character Account Number tied to your order."
+                                    } else {
+                                        val accLabel = paymentConfig.paybillAccountName.ifBlank { "AgriConnect Kenya" }
+                                        "M-Pesa Paybill: ${paymentConfig.paybillNumber} ($accLabel) • Account No: a unique 7-character code generated when you place this order. You can also forward your M-Pesa confirmation SMS inside Buyer Portal."
+                                    }
                                 } else {
-                                    "Bank / Company Cheque: ${paymentConfig.bankName} • Acc: ${paymentConfig.bankAccountNumber} (${paymentConfig.bankAccountName}, ${paymentConfig.bankBranch}) • Ref: your Order ID."
+                                    if (paymentConfig.bankAccountNumber.isBlank()) {
+                                        "Company bank details are pending admin setup. Check Buyer Portal after placing your order."
+                                    } else {
+                                        "Bank / Company Cheque: ${paymentConfig.bankName} • Acc: ${paymentConfig.bankAccountNumber} (${paymentConfig.bankAccountName}, ${paymentConfig.bankBranch}) • Ref: your Order ID."
+                                    }
                                 }
                                 Text(
                                     text = channelInstructions,

@@ -125,20 +125,26 @@ class PaymentRepository(
         val path = "${FirestoreCollections.PUBLIC_PAYMENT_CONFIG}/company"
         return try {
             val adminUid = requireUserId()
-            require(paybillNumber.trim().length in 3..20) { "Enter a valid M-Pesa Paybill number." }
-            require(bankName.trim().length >= 2) { "Enter the company bank name." }
-            require(bankAccountNumber.trim().length >= 4) { "Enter the company bank account number." }
+            val cleanPaybill = paybillNumber.trim().take(20)
+            val cleanBankName = bankName.trim().take(100)
+            val cleanBankAcc = bankAccountNumber.trim().take(40)
+            if (cleanPaybill.isNotEmpty()) {
+                require(cleanPaybill.length in 3..20) { "Paybill number must be 3–20 characters or left blank." }
+            }
+            if (cleanBankAcc.isNotEmpty()) {
+                require(cleanBankAcc.length >= 4) { "Bank account number must be at least 4 characters or left blank." }
+            }
             require(defaultDepositPercent in 1.0..99.0) { "Deposit percentage must be between 1% and 99%." }
 
             db.collection(FirestoreCollections.PUBLIC_PAYMENT_CONFIG).document("company")
                 .set(
                     mapOf(
-                        "paybillNumber" to paybillNumber.trim().take(20),
-                        "paybillAccountName" to paybillAccountName.trim().take(100).ifBlank { "AgriConnect Kenya Ltd" },
-                        "bankName" to bankName.trim().take(100),
-                        "bankAccountName" to bankAccountName.trim().take(100).ifBlank { "AgriConnect Kenya Ltd" },
-                        "bankAccountNumber" to bankAccountNumber.trim().take(40),
-                        "bankBranch" to bankBranch.trim().take(80).ifBlank { "Nairobi" },
+                        "paybillNumber" to cleanPaybill,
+                        "paybillAccountName" to paybillAccountName.trim().take(100),
+                        "bankName" to cleanBankName,
+                        "bankAccountName" to bankAccountName.trim().take(100),
+                        "bankAccountNumber" to cleanBankAcc,
+                        "bankBranch" to bankBranch.trim().take(80),
                         "defaultDepositPercent" to defaultDepositPercent,
                         "darajaSandboxMode" to darajaSandboxMode,
                         "etimsEnabled" to false, // Remains false until live KRA eTIMS integration is configured
@@ -341,6 +347,9 @@ class PaymentRepository(
                 )
             }.await()
 
+            if (!duplicateIgnored) {
+                autoQueueOrderAllocations(order.orderId)
+            }
             Result.success(
                 if (duplicateIgnored) "DUPLICATE:$receiptNumber" else receiptNumber
             )
@@ -651,12 +660,39 @@ class PaymentRepository(
                 )
             }.await()
 
+            autoQueueOrderAllocations(order.orderId)
             Result.success(receiptNumber)
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
             handleFirestoreError(e, OperationType.UPDATE, eventPath)
             Result.failure(e)
+        }
+    }
+
+    private suspend fun autoQueueOrderAllocations(orderId: String) {
+        runCatching {
+            val snap = db.collection(FirestoreCollections.FARMER_ORDER_ALLOCATIONS)
+                .whereEqualTo("orderId", orderId)
+                .get()
+                .await()
+            val nowMs = System.currentTimeMillis()
+            val batch = db.batch()
+            var changed = 0
+            snap.documents.forEach { doc ->
+                if (doc.getString("payoutStatus") == "UNPAID") {
+                    batch.update(
+                        doc.reference,
+                        mapOf(
+                            "payoutStatus" to "AUTO_PAYOUT_QUEUED",
+                            "autoPayoutQueuedAtMillis" to nowMs,
+                            "updatedAt" to FieldValue.serverTimestamp(),
+                        )
+                    )
+                    changed++
+                }
+            }
+            if (changed > 0) batch.commit().await()
         }
     }
 }

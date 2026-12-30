@@ -36,6 +36,7 @@ import com.example.data.auth.signOutUser
 import com.example.data.firestore.AccountRepository
 import com.example.data.firestore.FarmerApprovalStatus
 import com.example.data.firestore.OrderRepository
+import com.example.data.firestore.OutletAndReviewRepository
 import com.example.data.firestore.PaymentRepository
 import com.example.data.firestore.PlatformConfigRepository
 import com.example.data.firestore.ReportRepository
@@ -169,6 +170,7 @@ private fun AuthenticatedAccountPortal(
                     supportRepository = SupportRepository(db),
                     staffRepository = StaffRepository(db),
                     platformConfigRepository = PlatformConfigRepository(db),
+                    outletAndReviewRepository = OutletAndReviewRepository(db),
                     currentUserId = currentUserId,
                 )
             }
@@ -349,6 +351,9 @@ private fun AuthenticatedAccountPortal(
                         onSetProductVerificationStatus = accountViewModel::setProductVerificationStatus,
                         allAllocations = state.allAllocations,
                         allPaymentClaims = state.allPaymentClaims,
+                        pickupOutlets = state.pickupOutlets,
+                        onSavePickupOutlet = accountViewModel::savePickupOutlet,
+                        onDeletePickupOutlet = accountViewModel::deletePickupOutlet,
                         onMarkAllocationPayoutPaid = accountViewModel::markAllocationPayoutPaid,
                         onRelabelOrderPaymentStatus = accountViewModel::relabelOrderPaymentStatus,
                         onReviewPaymentClaim = accountViewModel::reviewPaymentClaim,
@@ -419,9 +424,12 @@ private fun AuthenticatedAccountPortal(
                         },
                         myCatalogListings = state.myCatalogListings,
                         farmerAllocations = state.farmerAllocations,
-                        onPublishDirectProduct = { farmName, county, name, category, grade, unit, price, qty, desc, deliveryScope, deliveryDestinations, imageDataUrl ->
+                        pickupOutlets = state.pickupOutlets,
+                        farmerNotifications = state.farmerNotifications,
+                        onPublishDirectProduct = { existingId, existingInitQty, farmName, county, name, category, grade, unit, price, qty, desc, deliveryScope, deliveryDestinations, pickupOutlet, imageDataUrl ->
                             accountViewModel.publishFarmerProduct(
-                                existingListingId = null,
+                                existingListingId = existingId,
+                                existingInitialQuantity = existingInitQty,
                                 farmName = farmName,
                                 farmerCounty = county,
                                 name = name,
@@ -434,9 +442,17 @@ private fun AuthenticatedAccountPortal(
                                 farmerCoversDelivery = deliveryScope != "PICKUP_ONLY",
                                 deliveryScope = deliveryScope,
                                 deliveryDestinations = deliveryDestinations,
+                                pickupOutletId = pickupOutlet?.id,
+                                pickupOutletName = pickupOutlet?.name,
+                                pickupOutletCounty = pickupOutlet?.county,
+                                pickupOutletAddress = pickupOutlet?.address,
                                 imageDataUrl = imageDataUrl,
                             )
                         },
+                        onDeleteDirectProduct = { item ->
+                            accountViewModel.deleteFarmerProduct(item.id, item.name)
+                        },
+                        onMarkNotificationRead = accountViewModel::markOutboxNotificationRead,
                         onRespondToAllocation = accountViewModel::respondToFarmerAllocation,
                         onOpenGuides = onOpenGuides,
                         onBackHome = onBackHome,
@@ -477,6 +493,7 @@ private fun AuthenticatedAccountPortal(
                         onSaveCompanyBankDetails = accountViewModel::saveBuyerCompanyBankDetails,
                         onSubmitPaymentClaim = accountViewModel::submitPaymentClaim,
                         onCancelRefusedAllocation = accountViewModel::cancelRefusedAllocation,
+                        onSubmitProductReview = accountViewModel::submitProductReview,
                         onSendVerificationEmail = accountViewModel::sendEmailVerification,
                         onRequestStkSandbox = accountViewModel::requestStkPushSandbox,
                         onFileComplaint = { orderId, category, description ->

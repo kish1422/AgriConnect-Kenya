@@ -61,6 +61,8 @@ import com.example.data.firestore.FarmerApprovalStatus
 import com.example.data.firestore.FarmerOrderAllocationDoc
 import com.example.data.firestore.FarmerProfileDoc
 import com.example.data.firestore.FarmerSubmissionDoc
+import com.example.data.firestore.NotificationOutboxDoc
+import com.example.data.firestore.PickupOutletDoc
 import com.example.data.firestore.PublicCatalogDoc
 import com.example.domain.model.ProduceCategory
 import com.example.domain.model.ProduceGrade
@@ -128,7 +130,11 @@ fun FarmerPortalScreen(
     ) -> Unit,
     myCatalogListings: List<PublicCatalogDoc> = emptyList(),
     farmerAllocations: List<FarmerOrderAllocationDoc> = emptyList(),
+    pickupOutlets: List<PickupOutletDoc> = emptyList(),
+    farmerNotifications: List<NotificationOutboxDoc> = emptyList(),
     onPublishDirectProduct: (
+        existingListingId: String?,
+        existingInitialQuantity: Double,
         farmName: String,
         county: String,
         name: String,
@@ -140,8 +146,11 @@ fun FarmerPortalScreen(
         shortDescription: String,
         deliveryScope: String,
         deliveryDestinations: String?,
+        pickupOutlet: PickupOutletDoc?,
         imageDataUrl: String?,
-    ) -> Unit = { _, _, _, _, _, _, _, _, _, _, _, _ -> },
+    ) -> Unit = { _, _, _, _, _, _, _, _, _, _, _, _, _, _, _ -> },
+    onDeleteDirectProduct: (PublicCatalogDoc) -> Unit = {},
+    onMarkNotificationRead: (String) -> Unit = {},
     onRespondToAllocation: (FarmerOrderAllocationDoc, Boolean, String) -> Unit = { _, _, _ -> },
     onOpenGuides: () -> Unit = {},
     onBackHome: () -> Unit,
@@ -265,18 +274,23 @@ fun FarmerPortalScreen(
                         FarmerDirectListingCard(
                             farmerProfile = existingProfile,
                             myListings = myCatalogListings,
+                            pickupOutlets = pickupOutlets,
+                            farmerNotifications = farmerNotifications,
                             isBusy = isBusy,
                             onPublish = onPublishDirectProduct,
+                            onDeleteListing = onDeleteDirectProduct,
+                            onMarkNotificationRead = onMarkNotificationRead,
                             onOpenGuides = onOpenGuides,
                         )
+                    } else {
+                        FarmerProduceSection(
+                            isApproved = isApproved,
+                            defaultCounty = county,
+                            submissions = submissions,
+                            isBusy = isBusy,
+                            onSubmitProduce = onSubmitProduce,
+                        )
                     }
-                    FarmerProduceSection(
-                        isApproved = isApproved,
-                        defaultCounty = county,
-                        submissions = submissions,
-                        isBusy = isBusy,
-                        onSubmitProduce = onSubmitProduce,
-                    )
                 } else {
                 // 1. Email & Phone Verification
                 Surface(

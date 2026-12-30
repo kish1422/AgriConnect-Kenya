@@ -151,6 +151,7 @@ data class BuyerOrderDoc(
     val commissionTotalKsh: Long = 0L,
     val chequeBankDetails: ChequeBankDetailsDoc? = null,
     val relabelNote: String? = null,
+    val paymentAccountCode: String = "",
     @ServerTimestamp val createdAt: Timestamp? = null,
     @ServerTimestamp val updatedAt: Timestamp? = null,
 ) {
@@ -222,4 +223,12 @@ fun generateUniqueOrderId(): String {
         repeat(5) { append(ORDER_ID_CHARS[orderRandom.nextInt(ORDER_ID_CHARS.length)]) }
     }
     return "AC-$datePart-$suffix"
+}
+
+/** Unique 7-character M-Pesa Paybill account code (e.g. AC7K4M9, no 0/O/1/I). */
+fun generatePaymentAccountCode(): String {
+    val suffix = buildString(5) {
+        repeat(5) { append(ORDER_ID_CHARS[orderRandom.nextInt(ORDER_ID_CHARS.length)]) }
+    }
+    return "AC$suffix"
 }

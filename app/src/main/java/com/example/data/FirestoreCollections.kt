@@ -65,4 +65,10 @@ object FirestoreCollections {
 
     // Email-first + toggleable SMS notification outbox
     const val NOTIFICATION_OUTBOX = "notification_outbox"
+
+    // Admin-managed designated pickup outlets/shops
+    const val PICKUP_OUTLETS = "pickup_outlets"
+
+    // Public platform reviews & verified-buyer product ratings
+    const val REVIEWS = "reviews"
 }

@@ -22,6 +22,7 @@ import {
   renderAdminSupportTab,
 } from "./views-admin-overview.js";
 import { renderAdminPlatformTab } from "./views-admin-platform.js";
+import { renderAdminOutletsTab } from "./views-modals-extra.js";
 
 function statusBadgeClass(status) {
   const s = String(status || "").toUpperCase();
@@ -215,9 +216,9 @@ export function renderBuyerPortal(state) {
             const balance = Math.max(0, Number(o.totalKsh || 0) - paid);
             return `
               <div class="card">
-                <div class="row-between">
+                <div class="row-between" style="flex-wrap: wrap;">
                   <div>
-                    <p class="bold">${escapeHtml(o.orderId)}</p>
+                    <p class="bold">${escapeHtml(o.orderId)} ${o.paymentAccountCode ? `<span class="badge badge-gold" style="letter-spacing: 0.06em;">A/C: ${escapeHtml(o.paymentAccountCode)}</span>` : ""}</p>
                     <p class="muted small">${escapeHtml(o.deliveryCounty || "")} · ${escapeHtml(o.deliveryMethod || "DELIVERY")}</p>
                   </div>
                   <span class="badge ${statusBadgeClass(o.status)}">${escapeHtml(orderStatusLabel(o.status))}</span>
@@ -343,13 +344,40 @@ export function renderFarmerPortal(state) {
         </div>
       `;
     } else {
-      const todayIso = new Date().toISOString().slice(0, 10);
-      const fpDraft = state.farmerProduceDraft || {};
-      const fpImg = isValidJpegDataUrl(fpDraft.imageDataUrl) ? fpDraft.imageDataUrl : "";
       const directDraft = state.farmerDirectDraft || {};
       const directImg = isValidJpegDataUrl(directDraft.imageDataUrl) ? directDraft.imageDataUrl : "";
+      const isEditingListing = Boolean(directDraft.existingListingId);
+      const activeOutlets = (state.pickupOutlets || []).filter((o) => o.active !== false);
+      const farmerAlerts = (state.farmerNotifications || []).slice(0, 5);
+      const alertsHtml = farmerAlerts.length
+        ? `<div class="card stack" style="gap: 6px; border-left: 4px solid var(--gold); background: #fffdf4;">
+            <h3>In-App Stock Alerts (${farmerAlerts.filter((n) => n.status === "UNREAD").length} unread)</h3>
+            ${farmerAlerts
+              .map(
+                (n) => `
+              <div class="row-between small" style="gap: 8px; flex-wrap: wrap;">
+                <span><strong>${escapeHtml(n.subject || "Alert")}</strong> — ${escapeHtml(n.body || "")}</span>
+                ${n.status === "UNREAD" ? `<button type="button" class="btn btn-outline btn-sm" data-action="mark-farmer-notif-read" data-id="${escapeHtml(n.id)}">Mark Read</button>` : `<span class="badge badge-neutral">Read</span>`}
+              </div>`
+              )
+              .join("")}
+          </div>`
+        : "";
+
+      const outletOpts = activeOutlets.length
+        ? `<option value="">— Select Official Pickup Outlet —</option>` +
+          activeOutlets
+            .map(
+              (o) =>
+                `<option value="${escapeHtml(o.id)}" ${directDraft.pickupOutletId === o.id ? "selected" : ""}>${escapeHtml(o.name)} (${escapeHtml(o.county)} — ${escapeHtml(o.address)})</option>`
+            )
+            .join("")
+        : `<option value="">No outlets added yet (Admin can add under Outlets tab)</option>`;
+
       body = `
         <div class="stack">
+          ${alertsHtml}
+
           <div class="card row-between" style="flex-wrap: wrap;">
             <div>
               <h3>Lessons, Guides &amp; Active Farming Bot</h3>
@@ -358,9 +386,14 @@ export function renderFarmerPortal(state) {
             <button type="button" class="btn btn-outline btn-sm" data-action="open-guides">Open Guides &amp; Bot</button>
           </div>
 
-          <form id="farmer-direct-listing-form" class="card" novalidate>
-            <h3>Publish Product Directly Live</h3>
-            <p class="muted small">Verified farmers publish <strong>immediately live</strong> — buyers see your product right away with no waiting for admin approval. Listed under <strong>${escapeHtml(profile?.farmName || "Your Farm")} (${escapeHtml(profile?.county || "")})</strong>. Photo is <strong>mandatory</strong>.</p>
+          <form id="farmer-direct-listing-form" class="card" novalidate data-editing-id="${escapeHtml(directDraft.existingListingId || "")}" data-initial-qty="${escapeHtml(directDraft.initialQuantity || "")}">
+            <div class="row-between" style="flex-wrap: wrap;">
+              <div>
+                <h3>${isEditingListing ? `Edit Live Listing: ${escapeHtml(directDraft.name || "")}` : "Publish Product Directly Live"}</h3>
+                <p class="muted small">Verified farmers publish <strong>immediately live</strong> — buyers see your product right away with no waiting for admin approval. Listed under <strong>${escapeHtml(profile?.farmName || "Your Farm")} (${escapeHtml(profile?.county || "")})</strong>. Photo is <strong>mandatory</strong>.</p>
+              </div>
+              ${isEditingListing ? `<button type="button" class="btn btn-outline btn-sm" data-action="cancel-edit-farmer-listing">Cancel Edit</button>` : ""}
+            </div>
             <div class="form-grid">
               <div class="field">
                 <label for="fd-name">Product Name *</label>
@@ -391,12 +424,16 @@ export function renderFarmerPortal(state) {
                 <select id="fd-delivery-scope" name="deliveryScope" class="select">
                   <option value="COUNTRYWIDE" ${(directDraft.deliveryScope || "COUNTRYWIDE") === "COUNTRYWIDE" ? "selected" : ""}>Delivers Countrywide</option>
                   <option value="SPECIFIC_DESTINATIONS" ${directDraft.deliveryScope === "SPECIFIC_DESTINATIONS" ? "selected" : ""}>Specific Destinations Only</option>
-                  <option value="PICKUP_ONLY" ${directDraft.deliveryScope === "PICKUP_ONLY" ? "selected" : ""}>Farm Pickup Only</option>
+                  <option value="PICKUP_ONLY" ${directDraft.deliveryScope === "PICKUP_ONLY" ? "selected" : ""}>Pickup from Designated Outlet Only</option>
                 </select>
               </div>
               <div class="field">
                 <label for="fd-delivery-dest">Specific Destinations (if chosen)</label>
                 <input id="fd-delivery-dest" name="deliveryDestinations" class="input" placeholder="e.g. Nairobi, Kiambu, Nakuru" value="${escapeHtml(directDraft.deliveryDestinations || "")}" />
+              </div>
+              <div class="field" style="grid-column: 1 / -1;">
+                <label for="fd-pickup-outlet">Designated Pickup Outlet (if Pickup Only)</label>
+                <select id="fd-pickup-outlet" name="pickupOutletId" class="select">${outletOpts}</select>
               </div>
             </div>
             <div class="field">
@@ -415,106 +452,37 @@ export function renderFarmerPortal(state) {
                   : `<p class="small danger-text">Upload a clear daylight photo of your produce to enable publishing.</p>`
               }
             </div>
-            <button type="submit" class="btn btn-primary" ${state.busy || !directImg ? "disabled" : ""}>${directImg ? "Publish Live Immediately" : "Upload Photo First to Publish"}</button>
+            <button type="submit" class="btn btn-primary" ${state.busy || !directImg ? "disabled" : ""}>${directImg ? (isEditingListing ? "Save Listing Changes" : "Publish Live Immediately") : "Upload Photo First to Publish"}</button>
           </form>
 
+          <h3>My Live Marketplace Listings (${myDirect.length})</h3>
           ${
             myDirect.length
-              ? `<h3>My Live Marketplace Listings (${myDirect.length})</h3>
-                 ${myDirect
-                   .map(
-                     (p) => `
-                  <div class="card row-between" style="flex-wrap: wrap;">
-                    <div>
-                      <p class="bold">${escapeHtml(p.name)} (Grade ${escapeHtml(p.grade)})</p>
-                      <p class="small muted">KSh ${formatKsh(p.approvedPriceKsh)} / ${escapeHtml(p.unit)} · ${formatQty(p.availableQuantity)} avail. · ${escapeHtml(deliveryCoverageLabel(p))}</p>
-                    </div>
-                    <span class="badge ${p.verificationStatus === "SUSPENDED" ? "badge-red" : "badge-green"}">${escapeHtml(p.verificationStatus === "SUSPENDED" ? "SUSPENDED" : "LIVE · VERIFIED")}</span>
-                  </div>`
-                   )
-                   .join("")}`
-              : ""
-          }
-          <form id="farmer-produce-form" class="card" novalidate>
-            <h3>Upload Harvest for Verification</h3>
-            <p class="muted small">Our team verifies every upload and sets the approved market price before publishing to the product list.</p>
-            <div class="form-grid">
-              <div class="field">
-                <label for="fp-prod">Produce Name</label>
-                <input id="fp-prod" name="productType" class="input" placeholder="e.g. Fresh Plum Tomatoes" value="${escapeHtml(fpDraft.productType || "")}" required />
-              </div>
-              <div class="field">
-                <label for="fp-cat">Category</label>
-                <select id="fp-cat" name="category" class="select">${categoryOptionsHtml(fpDraft.category || "VEGETABLES")}</select>
-              </div>
-              <div class="field">
-                <label for="fp-grade">Grade</label>
-                <select id="fp-grade" name="grade" class="select">${gradeOptionsHtml(fpDraft.grade || "A")}</select>
-              </div>
-              <div class="field">
-                <label for="fp-unit">Unit</label>
-                <input id="fp-unit" name="unit" class="input" placeholder="kg, 90 kg bag, tray" value="${escapeHtml(fpDraft.unit || "kg")}" required />
-              </div>
-              <div class="field">
-                <label for="fp-qty">Quantity Available</label>
-                <input id="fp-qty" name="quantity" type="number" step="0.01" min="0.1" class="input" value="${escapeHtml(fpDraft.quantity || "")}" required />
-              </div>
-              <div class="field">
-                <label for="fp-price">Asking Price per Unit (KSh)</label>
-                <input id="fp-price" name="askingPriceKsh" type="number" step="0.01" min="1" class="input" value="${escapeHtml(fpDraft.askingPriceKsh || "")}" required />
-              </div>
-              <div class="field">
-                <label for="fp-county">Farm County</label>
-                <select id="fp-county" name="county" class="select">${countyOptionsHtml(fpDraft.county || profile?.county || "Kiambu")}</select>
-              </div>
-              <div class="field">
-                <label for="fp-date">Harvest Date</label>
-                <input id="fp-date" name="harvestDateIso" type="date" class="input" value="${escapeHtml(fpDraft.harvestDateIso || todayIso)}" required />
-              </div>
-            </div>
-            <div class="image-upload-box">
-              <label for="fp-image-input" class="small bold">Harvest Photo (Optional)</label>
-              <input id="fp-image-input" type="file" accept="image/*" class="input" />
-              ${
-                fpImg
-                  ? `<div class="image-preview-row">
-                      <img src="${escapeHtml(fpImg)}" alt="Harvest preview" class="image-preview-thumb" />
-                      <button type="button" class="btn btn-outline btn-sm" data-action="clear-farmer-photo">Remove Photo</button>
-                    </div>`
-                  : `<p class="muted small">Add a clear photo of your produce (automatically resized for fast upload).</p>`
-              }
-            </div>
-            <button type="submit" class="btn btn-primary" ${state.busy ? "disabled" : ""}>Submit Harvest</button>
-          </form>
-
-          <h3>My Submissions (${subs.length})</h3>
-          ${
-            subs.length
-              ? subs
-                  .map(
-                    (s) => `
-                  <div class="card">
-                    <div class="row-between" style="align-items: flex-start; gap: 10px;">
-                      <div class="row" style="gap: 10px; align-items: flex-start; flex: 1; min-width: 180px;">
-                        ${isValidJpegDataUrl(s.imageDataUrl) ? `<img src="${escapeHtml(s.imageDataUrl)}" alt="${escapeHtml(s.productType)}" class="catalog-thumb" />` : ""}
-                        <div>
-                          <p class="bold">${escapeHtml(s.productType)} (${escapeHtml(s.grade)})</p>
-                          <p class="muted small">${formatQty(s.submittedQuantity)} ${escapeHtml(s.unit)} · Asking KSh ${formatKsh(s.askingPriceKsh)}/${escapeHtml(s.unit)}</p>
-                        </div>
+              ? myDirect
+                  .map((p) => {
+                    const initQ = Number(p.initialQuantity || p.availableQuantity || 0);
+                    const availQ = Number(p.availableQuantity || 0);
+                    const isLow = initQ > 0 && availQ <= initQ * 0.2;
+                    return `
+                  <div class="card row-between" style="flex-wrap: wrap; gap: 10px;">
+                    <div class="row" style="gap: 10px; align-items: center; flex: 1; min-width: 200px;">
+                      <img src="${escapeHtml(resolveProductImage(p))}" alt="${escapeHtml(p.name)}" class="catalog-thumb" />
+                      <div>
+                        <p class="bold">${escapeHtml(p.name)} (Grade ${escapeHtml(p.grade)})</p>
+                        <p class="small muted">KSh ${formatKsh(p.approvedPriceKsh)} / ${escapeHtml(p.unit)} · ${formatQty(availQ)}${initQ > 0 ? ` / ${formatQty(initQ)}` : ""} avail. · ${escapeHtml(deliveryCoverageLabel(p))}</p>
+                        ${p.pickupOutletName ? `<p class="small muted">Outlet: ${escapeHtml(p.pickupOutletName)} (${escapeHtml(p.pickupOutletCounty || "")})</p>` : ""}
                       </div>
-                      <span class="badge ${statusBadgeClass(s.status)}">${escapeHtml(s.status)}</span>
                     </div>
-                    ${
-                      s.status === "ACCEPTED"
-                        ? `<p class="small">Owed: <strong>KSh ${formatKsh(s.owedAmountKsh)}</strong> · Paid: <strong>KSh ${formatKsh(s.paidAmountKsh)}</strong> (${escapeHtml(s.paymentStatus || "UNPAID")})</p>`
-                        : ""
-                    }
-                    ${s.rejectionReason ? `<p class="small danger-text">Rejection reason: ${escapeHtml(s.rejectionReason)}</p>` : ""}
-                  </div>
-                `
-                  )
+                    <div class="row-wrap" style="gap: 6px; align-items: center;">
+                      ${isLow ? `<span class="badge badge-red">LOW STOCK (≤20%)</span>` : ""}
+                      <span class="badge ${p.verificationStatus === "SUSPENDED" ? "badge-red" : "badge-green"}">${escapeHtml(p.verificationStatus === "SUSPENDED" ? "SUSPENDED" : "LIVE · VERIFIED")}</span>
+                      <button type="button" class="btn btn-outline btn-sm" data-action="edit-farmer-listing" data-id="${escapeHtml(p.id)}">Edit</button>
+                      <button type="button" class="btn btn-danger-outline btn-sm" data-action="delete-farmer-listing" data-id="${escapeHtml(p.id)}" data-name="${escapeHtml(p.name)}">Remove</button>
+                    </div>
+                  </div>`;
+                  })
                   .join("")
-              : `<div class="card"><p class="muted">No harvests submitted yet.</p></div>`
+              : `<div class="card"><p class="muted">You haven't published any live products yet. Use the form above to go live immediately.</p></div>`
           }
         </div>
       `;
@@ -591,13 +559,14 @@ export function renderFarmerPortal(state) {
 export function getAllowedAdminTabs(access) {
   if (!access) return [];
   if (access.isSuperAdmin) {
-    return ["overview", "analytics", "products", "farmers", "buyers", "submissions", "orders", "disputes", "support", "staff", "platform"];
+    return ["overview", "analytics", "products", "outlets", "farmers", "buyers", "submissions", "orders", "disputes", "support", "staff", "platform"];
   }
   const duties = new Set(access.duties || []);
   const tabs = ["overview"];
   if (duties.has("ANALYTICS_AND_REPORTS")) tabs.push("analytics");
   if (duties.has("STOCK_AND_PRICING")) {
     tabs.push("products");
+    tabs.push("outlets");
     tabs.push("submissions");
   }
   if (duties.has("FARMER_VERIFICATION")) tabs.push("farmers");
@@ -622,6 +591,7 @@ export function renderAdminPortal(state) {
     overview: "Overview",
     analytics: "Analytics",
     products: `Products (${state.adminCatalog.length})`,
+    outlets: `Outlets (${(state.pickupOutlets || []).length})`,
     farmers: `Farmers (${state.adminFarmers.length})`,
     buyers: `Buyers (${state.adminBuyers.length})`,
     submissions: `Submissions (${state.adminSubmissions.length})`,
@@ -638,6 +608,8 @@ export function renderAdminPortal(state) {
     body = renderAdminOverviewTab(state, allowedTabs);
   } else if (tab === "analytics") {
     body = renderAdminAnalyticsTab(state);
+  } else if (tab === "outlets") {
+    body = renderAdminOutletsTab(state);
   } else if (tab === "staff") {
     body = renderAdminStaffTab(state);
   } else if (tab === "support") {
@@ -856,21 +828,24 @@ export function renderAdminPortal(state) {
     const allocsHtml = allocs.length
       ? `<div class="card stack" style="gap: 8px;">
           <h3>Farmer Allocations &amp; 5% Payouts — Owed: KSh ${formatKsh(totalOwed)}</h3>
-          <p class="muted small">Tax notice: Each farmer files their own returns; AgriConnect files company returns separately.</p>
+          <p class="muted small">When an order is marked Paid, farmer payouts (minus 5% commission) are automatically marked <strong>AUTO_PAYOUT_QUEUED</strong>. Live automated fund transfers run via server-side Daraja B2C / Bank API once credentials are configured in Go-Live &amp; API Keys.</p>
           ${allocs
             .map(
               (a) => `
-            <div class="card-subtle row-between" style="flex-wrap: wrap;">
+            <div class="card-subtle row-between" style="flex-wrap: wrap; gap: 8px;">
               <div>
                 <p class="small bold">${escapeHtml(a.orderId)} · ${escapeHtml(a.farmName)}</p>
                 <p class="small">Gross KSh ${formatKsh(a.grossAmountKsh)} · 5% Fee KSh ${formatKsh(a.commissionAmountKsh)} · Net Owed <strong>KSh ${formatKsh(a.netFarmerPayoutKsh)}</strong></p>
-                <p class="muted small">Status: ${escapeHtml(a.status)} · Payout: ${escapeHtml(a.payoutStatus || "UNPAID")}${a.payoutRef ? ` (Ref: ${escapeHtml(a.payoutRef)})` : ""}</p>
+                <p class="muted small">Status: ${escapeHtml(a.status)} · Payout: <strong>${escapeHtml(a.payoutStatus || "UNPAID")}</strong>${a.payoutRef ? ` (Ref: ${escapeHtml(a.payoutRef)}${a.payoutMethod ? ` · ${escapeHtml(a.payoutMethod)}` : ""})` : ""}</p>
               </div>
-              ${
-                (a.status === "ACCEPTED" || a.status === "COMPLETED") && a.payoutStatus !== "PAID"
-                  ? `<button type="button" class="btn btn-gold btn-sm" data-action="mark-alloc-paid" data-id="${escapeHtml(a.id)}">Mark Paid</button>`
-                  : `<span class="badge ${a.payoutStatus === "PAID" ? "badge-green" : "badge-neutral"}">${escapeHtml(a.payoutStatus || a.status)}</span>`
-              }
+              <div class="row-wrap" style="gap: 6px; align-items: center;">
+                ${a.payoutStatus === "AUTO_PAYOUT_QUEUED" ? `<span class="badge badge-amber">AUTO-QUEUED</span>` : ""}
+                ${
+                  (a.status === "ACCEPTED" || a.status === "COMPLETED") && a.payoutStatus !== "PAID"
+                    ? `<button type="button" class="btn btn-gold btn-sm" data-action="mark-alloc-paid" data-id="${escapeHtml(a.id)}">Record Payout</button>`
+                    : `<span class="badge ${a.payoutStatus === "PAID" ? "badge-green" : "badge-neutral"}">${escapeHtml(a.payoutStatus || a.status)}</span>`
+                }
+              </div>
             </div>`
             )
             .join("")}
@@ -887,14 +862,15 @@ export function renderAdminPortal(state) {
                 .map(
                   (o) => `
                 <div class="card">
-                  <div class="row-between" style="flex-wrap: wrap;">
+                  <div class="row-between" style="flex-wrap: wrap; gap: 8px;">
                     <div>
-                      <p class="bold">${escapeHtml(o.orderId)} — ${escapeHtml(o.buyerName || "")}</p>
+                      <p class="bold">${escapeHtml(o.orderId)} ${o.paymentAccountCode ? `<span class="badge badge-gold" style="letter-spacing: 0.06em;">A/C: ${escapeHtml(o.paymentAccountCode)}</span>` : ""} — ${escapeHtml(o.buyerName || "")}</p>
                       <p class="muted small">${escapeHtml(o.deliveryCounty || "")} · ${escapeHtml(o.deliveryPhoneE164 || "")} · ${escapeHtml(o.deliveryAddress || "")}</p>
                       <p class="small bold" style="color: var(--forest);">KSh ${formatKsh(o.totalKsh)} · ${(o.items || []).length} item(s) · <strong>${escapeHtml(o.paymentStatus || "UNPAID")}</strong></p>
                     </div>
                     <div class="row-wrap" style="gap: 6px;">
                       <span class="badge ${statusBadgeClass(o.status)}">${escapeHtml(orderStatusLabel(o.status))}</span>
+                      <button type="button" class="btn btn-outline btn-sm" data-action="open-admin-order-detail" data-id="${escapeHtml(o.id)}">View Full Details</button>
                       <button type="button" class="btn btn-outline btn-sm" data-action="relabel-order" data-id="${escapeHtml(o.id)}" data-paid="${o.paymentStatus === "PAID" ? "false" : "true"}">
                         ${o.paymentStatus === "PAID" ? "Mark Unpaid" : "Mark Paid"}
                       </button>

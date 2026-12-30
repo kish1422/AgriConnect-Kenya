@@ -54,8 +54,11 @@ import com.example.data.firestore.TaxFilingDateDoc
 import com.example.data.firestore.TradeRepository
 import com.example.data.firestore.UserAccountDoc
 import com.example.data.firestore.FarmerOrderAllocationDoc
+import com.example.data.firestore.NotificationOutboxDoc
+import com.example.data.firestore.OutletAndReviewRepository
 import com.example.data.firestore.PaymentClaimChannel
 import com.example.data.firestore.PaymentClaimDoc
+import com.example.data.firestore.PickupOutletDoc
 import com.example.domain.analytics.AnalyticsEngine
 import com.example.domain.analytics.EveningReportSummary
 import com.example.domain.analytics.MonthlyReportSummary
@@ -138,6 +141,8 @@ sealed interface PortalDataState {
         val allAllocations: List<FarmerOrderAllocationDoc> = emptyList(),
         val buyerPaymentClaims: List<PaymentClaimDoc> = emptyList(),
         val allPaymentClaims: List<PaymentClaimDoc> = emptyList(),
+        val pickupOutlets: List<PickupOutletDoc> = emptyList(),
+        val farmerNotifications: List<NotificationOutboxDoc> = emptyList(),
     ) : PortalDataState
     data class Error(val message: String) : PortalDataState
 }
@@ -156,6 +161,7 @@ class AccountViewModel(
     private val supportRepository: SupportRepository,
     private val staffRepository: StaffRepository,
     private val platformConfigRepository: PlatformConfigRepository,
+    private val outletAndReviewRepository: OutletAndReviewRepository? = null,
     private val reportAiExplainer: ReportAiExplainer = ReportAiExplainer(),
     val currentUserId: String,
 ) : ViewModel() {
@@ -257,18 +263,21 @@ class AccountViewModel(
             } else {
                 flowOf(emptyList())
             }
+            val outletsFlow = outletAndReviewRepository?.observePickupOutlets() ?: flowOf(emptyList())
             val extraMarketplaceFlow = combine(
                 catalogFlow,
                 if (canOrders || canPayments || canAnalytics) orderRepository.observeAllAllocationsForAdmin() else flowOf(emptyList()),
                 if (canPayments || canOrders || canAnalytics) orderRepository.observeAllPaymentClaimsForAdmin() else flowOf(emptyList()),
-            ) { catalog, allAllocs, allClaims ->
-                Triple(catalog, allAllocs, allClaims)
+                outletsFlow,
+            ) { catalog, allAllocs, allClaims, outlets ->
+                AdminExtraMarketplace(catalog, allAllocs, allClaims, outlets)
             }
-            val supplyWithCatalogFlow = combine(supplyFlow, extraMarketplaceFlow) { supply, (catalog, allAllocs, allClaims) ->
+            val supplyWithCatalogFlow = combine(supplyFlow, extraMarketplaceFlow) { supply, extraMkt ->
                 supply.copy(
-                    catalogProducts = catalog,
-                    allAllocations = allAllocs,
-                    allPaymentClaims = allClaims,
+                    catalogProducts = extraMkt.catalog,
+                    allAllocations = extraMkt.allocations,
+                    allPaymentClaims = extraMkt.claims,
+                    pickupOutlets = extraMkt.outlets,
                 )
             }
 
@@ -304,15 +313,18 @@ class AccountViewModel(
                     catalogProducts = supply.catalogProducts,
                     allAllocations = supply.allAllocations,
                     allPaymentClaims = supply.allPaymentClaims,
+                    pickupOutlets = supply.pickupOutlets,
                 ) as PortalDataState
             }
         } else if (account?.parsedRole == SelectableRole.FARMER) {
-            // Strict privacy: farmer sees ONLY own submissions, own direct listings, and own order allocations (ZERO buyer phone/email!).
+            // Strict privacy: farmer sees ONLY own submissions, own direct listings, own allocations, and own stock alerts (ZERO buyer phone/email!).
             combine(
                 tradeRepository.observeMySubmissions(currentUserId),
                 tradeRepository.observeMyCatalogListings(currentUserId),
                 orderRepository.observeFarmerAllocations(currentUserId),
-            ) { mySubmissions, myListings, myAllocs ->
+                outletAndReviewRepository?.observePickupOutlets() ?: flowOf(emptyList()),
+                outletAndReviewRepository?.observeFarmerNotifications(currentUserId) ?: flowOf(emptyList()),
+            ) { mySubmissions, myListings, myAllocs, outlets, farmerNotifs ->
                 PortalDataState.Ready(
                     isAdmin = false,
                     userAccount = account,
@@ -323,6 +335,8 @@ class AccountViewModel(
                     mySubmissions = mySubmissions,
                     myCatalogListings = myListings,
                     farmerAllocations = myAllocs,
+                    pickupOutlets = outlets,
+                    farmerNotifications = farmerNotifs,
                 ) as PortalDataState
             }
         } else if (account?.parsedRole == SelectableRole.BUYER) {
@@ -1568,6 +1582,7 @@ class AccountViewModel(
     // --- NEW MARKETPLACE, ALLOCATION, CLAIMS, BANK & SMS TOGGLE ACTIONS ---
     fun publishFarmerProduct(
         existingListingId: String? = null,
+        existingInitialQuantity: Double = 0.0,
         farmName: String,
         farmerCounty: String,
         name: String,
@@ -1580,6 +1595,10 @@ class AccountViewModel(
         farmerCoversDelivery: Boolean,
         deliveryScope: String = if (farmerCoversDelivery) "COUNTRYWIDE" else "PICKUP_ONLY",
         deliveryDestinations: String? = null,
+        pickupOutletId: String? = null,
+        pickupOutletName: String? = null,
+        pickupOutletCounty: String? = null,
+        pickupOutletAddress: String? = null,
         imageDataUrl: String?,
         onSaved: () -> Unit = {},
     ) {
@@ -1589,6 +1608,7 @@ class AccountViewModel(
             try {
                 tradeRepository.publishFarmerProduct(
                     existingListingId = existingListingId,
+                    existingInitialQuantity = existingInitialQuantity,
                     farmName = farmName,
                     farmerCounty = farmerCounty,
                     name = name,
@@ -1601,14 +1621,42 @@ class AccountViewModel(
                     farmerCoversDelivery = farmerCoversDelivery,
                     deliveryScope = deliveryScope,
                     deliveryDestinations = deliveryDestinations,
+                    pickupOutletId = pickupOutletId,
+                    pickupOutletName = pickupOutletName,
+                    pickupOutletCounty = pickupOutletCounty,
+                    pickupOutletAddress = pickupOutletAddress,
                     imageDataUrl = imageDataUrl,
                 ).fold(
                     onSuccess = {
-                        _feedback.value = AccountActionFeedback("Product published live immediately! Buyers can see and order it now.", false)
+                        val msg = if (existingListingId.isNullOrBlank()) {
+                            "Product published live immediately! Buyers can see and order it now."
+                        } else {
+                            "Product listing updated live."
+                        }
+                        _feedback.value = AccountActionFeedback(msg, false)
                         onSaved()
                     },
                     onFailure = { err ->
                         _feedback.value = AccountActionFeedback(err.message ?: "Could not publish product.", true)
+                    },
+                )
+            } finally {
+                _isBusy.value = false
+            }
+        }
+    }
+
+    fun deleteFarmerProduct(listingId: String, name: String) {
+        viewModelScope.launch {
+            _isBusy.value = true
+            _feedback.value = null
+            try {
+                tradeRepository.deleteFarmerProduct(listingId).fold(
+                    onSuccess = {
+                        _feedback.value = AccountActionFeedback("Removed $name from the live marketplace.", false)
+                    },
+                    onFailure = { err ->
+                        _feedback.value = AccountActionFeedback(err.message ?: "Could not delete listing.", true)
                     },
                 )
             } finally {
@@ -1679,14 +1727,22 @@ class AccountViewModel(
         }
     }
 
-    fun markAllocationPayoutPaid(allocation: FarmerOrderAllocationDoc, payoutRef: String) {
+    fun markAllocationPayoutPaid(
+        allocation: FarmerOrderAllocationDoc,
+        payoutRef: String,
+        payoutMethod: String = "MPESA_B2C",
+        payoutNote: String = "",
+    ) {
         viewModelScope.launch {
             _isBusy.value = true
             _feedback.value = null
             try {
-                orderRepository.markAllocationPayoutPaid(allocation, payoutRef).fold(
+                orderRepository.markAllocationPayoutPaid(allocation, payoutRef, payoutMethod, payoutNote).fold(
                     onSuccess = {
-                        _feedback.value = AccountActionFeedback("Payout marked PAID for ${allocation.farmName} (Ref: $payoutRef).", false)
+                        _feedback.value = AccountActionFeedback(
+                            "Payout marked PAID for ${allocation.farmName} via $payoutMethod (Ref: $payoutRef).",
+                            false,
+                        )
                     },
                     onFailure = { err ->
                         _feedback.value = AccountActionFeedback(err.message ?: "Could not mark payout paid.", true)
@@ -1817,6 +1873,98 @@ class AccountViewModel(
         }
     }
 
+    fun savePickupOutlet(
+        existingId: String? = null,
+        name: String,
+        county: String,
+        address: String,
+        hours: String,
+        phone: String?,
+        active: Boolean = true,
+    ) {
+        val repo = outletAndReviewRepository ?: return
+        viewModelScope.launch {
+            _isBusy.value = true
+            _feedback.value = null
+            try {
+                repo.savePickupOutlet(existingId, name, county, address, hours, phone, active).fold(
+                    onSuccess = {
+                        _feedback.value = AccountActionFeedback(
+                            if (existingId.isNullOrBlank()) "Pickup outlet \"$name\" added." else "Pickup outlet \"$name\" updated.",
+                            false,
+                        )
+                    },
+                    onFailure = { err ->
+                        _feedback.value = AccountActionFeedback(err.message ?: "Could not save outlet.", true)
+                    },
+                )
+            } finally {
+                _isBusy.value = false
+            }
+        }
+    }
+
+    fun deletePickupOutlet(outletId: String, name: String) {
+        val repo = outletAndReviewRepository ?: return
+        viewModelScope.launch {
+            _isBusy.value = true
+            _feedback.value = null
+            try {
+                repo.deletePickupOutlet(outletId).fold(
+                    onSuccess = {
+                        _feedback.value = AccountActionFeedback("Deleted pickup outlet \"$name\".", false)
+                    },
+                    onFailure = { err ->
+                        _feedback.value = AccountActionFeedback(err.message ?: "Could not delete outlet.", true)
+                    },
+                )
+            } finally {
+                _isBusy.value = false
+            }
+        }
+    }
+
+    fun submitProductReview(
+        authorName: String,
+        listingId: String,
+        listingName: String,
+        orderId: String,
+        rating: Int,
+        comment: String,
+    ) {
+        val repo = outletAndReviewRepository ?: return
+        viewModelScope.launch {
+            _isBusy.value = true
+            _feedback.value = null
+            try {
+                repo.submitProductReview(authorName, listingId, listingName, orderId, rating, comment).fold(
+                    onSuccess = {
+                        _feedback.value = AccountActionFeedback("Thanks! Your rating for $listingName is now live.", false)
+                    },
+                    onFailure = { err ->
+                        _feedback.value = AccountActionFeedback(err.message ?: "Could not submit item rating.", true)
+                    },
+                )
+            } finally {
+                _isBusy.value = false
+            }
+        }
+    }
+
+    fun markOutboxNotificationRead(notificationId: String) {
+        val repo = outletAndReviewRepository ?: return
+        viewModelScope.launch {
+            repo.markOutboxNotificationRead(notificationId)
+        }
+    }
+
+    private data class AdminExtraMarketplace(
+        val catalog: List<PublicCatalogDoc>,
+        val allocations: List<FarmerOrderAllocationDoc>,
+        val claims: List<PaymentClaimDoc>,
+        val outlets: List<PickupOutletDoc>,
+    )
+
     private data class BuyerOrdersBundle(
         val orders: List<BuyerOrderDoc>,
         val notifications: List<BuyerNotificationDoc>,
@@ -1834,6 +1982,7 @@ class AccountViewModel(
         val catalogProducts: List<PublicCatalogDoc> = emptyList(),
         val allAllocations: List<FarmerOrderAllocationDoc> = emptyList(),
         val allPaymentClaims: List<PaymentClaimDoc> = emptyList(),
+        val pickupOutlets: List<PickupOutletDoc> = emptyList(),
     )
 
     private data class PaymentBundle(

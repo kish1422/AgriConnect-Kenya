@@ -112,8 +112,66 @@ export function renderAdminOverviewTab(state, allowedTabs) {
     canOpen("platform") && { tab: "platform", title: "Go-Live & API Keys", sub: "Mode & backend vault" },
   ].filter(Boolean);
 
+  const orders = state.adminOrders || [];
+  const allocs = state.adminAllocations || [];
+  const moneyIn = Math.max(
+    a.cashCollected,
+    orders.reduce((sum, o) => sum + Number(o.paidAmountKsh || (o.paymentStatus === "PAID" ? o.totalKsh || 0 : 0)), 0)
+  );
+  const allocPaidOut = allocs
+    .filter((al) => al.payoutStatus === "PAID")
+    .reduce((sum, al) => sum + Number(al.netFarmerPayoutKsh || 0), 0);
+  const moneyOut = Math.round(allocPaidOut + Number(a.farmerPayoutsPaid || 0));
+  const moneyLeft = Math.round(moneyIn - moneyOut);
+  const queuedPayouts = allocs
+    .filter((al) => al.payoutStatus === "AUTO_PAYOUT_QUEUED")
+    .reduce((sum, al) => sum + Number(al.netFarmerPayoutKsh || 0), 0);
+  const unpaidAllocOwed = allocs
+    .filter((al) => al.payoutStatus !== "PAID" && al.status !== "REFUSED" && al.status !== "BUYER_CANCELLED")
+    .reduce((sum, al) => sum + Number(al.netFarmerPayoutKsh || 0), 0);
+  const grossProfit5Pct = Math.round(
+    allocs
+      .filter((al) => al.status !== "REFUSED" && al.status !== "BUYER_CANCELLED")
+      .reduce((sum, al) => sum + Number(al.commissionAmountKsh || Math.round(Number(al.grossAmountKsh || 0) * 0.05)), 0)
+  );
+  const effectiveGrossProfit = grossProfit5Pct > 0
+    ? grossProfit5Pct
+    : Math.round(orders.filter((o) => o.status !== "CANCELLED").reduce((sum, o) => sum + Number(o.commissionTotalKsh || 0), 0));
+
   return `
     <div class="stack">
+      <div class="card" style="border-left: 5px solid var(--forest); background: linear-gradient(135deg, #f3faf5 0%, #fffdf6 100%);">
+        <div class="row-between" style="flex-wrap: wrap;">
+          <div>
+            <h3>Accountant Financial Ledger (Real-Time)</h3>
+            <p class="muted small">Live cashflow across confirmed buyer payments, farmer payouts &amp; 5% platform commission.</p>
+          </div>
+          <span class="badge badge-green">Live Sync</span>
+        </div>
+        <div class="kpi-grid-lg" style="margin-top: 10px;">
+          <div class="kpi-tile">
+            <span class="kpi-label">Money In (Received)</span>
+            <span class="kpi-val-lg kpi-val-green">KSh ${formatKsh(moneyIn)}</span>
+            <span class="kpi-sub">Confirmed buyer payments</span>
+          </div>
+          <div class="kpi-tile">
+            <span class="kpi-label">Money Out (Paid Farmers)</span>
+            <span class="kpi-val-lg">KSh ${formatKsh(moneyOut)}</span>
+            <span class="kpi-sub">Completed payouts</span>
+          </div>
+          <div class="kpi-tile">
+            <span class="kpi-label">Money Left in Account</span>
+            <span class="kpi-val-lg ${moneyLeft >= 0 ? "kpi-val-green" : "kpi-val-red"}">KSh ${formatKsh(moneyLeft)}</span>
+            <span class="kpi-sub">Money In minus Money Out</span>
+          </div>
+          <div class="kpi-tile">
+            <span class="kpi-label">Gross Profit (5% Fee)</span>
+            <span class="kpi-val-lg kpi-val-green">KSh ${formatKsh(effectiveGrossProfit)}</span>
+            <span class="kpi-sub">Pending payouts: KSh ${formatKsh(unpaidAllocOwed + a.farmerPayoutsOwed)}${queuedPayouts > 0 ? ` · Auto-queued: KSh ${formatKsh(queuedPayouts)}` : ""}</span>
+          </div>
+        </div>
+      </div>
+
       <div class="kpi-grid-lg">
         <div class="kpi-tile">
           <span class="kpi-label">Gross Sales (Active)</span>

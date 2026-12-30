@@ -14,6 +14,18 @@ function gradeBadgeLabel(grade) {
   return g === "STANDARD" ? "Standard" : `Grade ${g}`;
 }
 
+function getProductRatingSummary(reviews, listingId) {
+  const matches = (reviews || []).filter((r) => r.type === "PRODUCT" && r.listingId === listingId);
+  if (!matches.length) return null;
+  const avg = matches.reduce((s, r) => s + Number(r.rating || 0), 0) / matches.length;
+  return { avg: avg.toFixed(1), count: matches.length, list: matches };
+}
+
+function renderStarsText(rating) {
+  const r = Math.max(1, Math.min(5, Math.round(Number(rating || 5))));
+  return "★".repeat(r) + "☆".repeat(5 - r);
+}
+
 export function getFilteredCatalog(state) {
   const source = state.catalogLoadedFromServer && state.publicCatalog.length > 0
     ? state.publicCatalog
@@ -63,6 +75,7 @@ export function renderHomeView(state) {
         .map((item) => {
           const isFav = state.favorites.has(item.id);
           const stock = Number(item.availableQuantity || 0);
+          const rSum = getProductRatingSummary(state.reviews, item.id);
           return `
             <article class="product-card" data-product-card="${escapeHtml(item.id)}">
               <div class="product-media" data-action="open-product" data-id="${escapeHtml(item.id)}" role="button" tabindex="0" aria-label="View ${escapeHtml(item.name)}">
@@ -82,14 +95,16 @@ export function renderHomeView(state) {
                 <p class="product-meta">
                   ${item.farmName ? `<strong>${escapeHtml(item.farmName)}</strong>${item.farmerCounty ? ` (${escapeHtml(item.farmerCounty)})` : ""} · ` : ""}${escapeHtml(categoryLabel(item.category))} · ${formatQty(stock)} ${escapeHtml(item.unit)} avail.
                 </p>
+                ${rSum ? `<p class="small bold" style="color: #b45309; margin: 2px 0;">★ ${rSum.avg} <span class="muted">(${rSum.count})</span></p>` : ""}
                 <div class="row-wrap" style="gap: 4px; margin: 4px 0;">
                   <span class="badge ${item.deliveryScope === "PICKUP_ONLY" ? "badge-neutral" : "badge-green"}">${escapeHtml(deliveryCoverageLabel(item))}</span>
                   <span class="badge ${item.verificationStatus === "SUSPENDED" ? "badge-red" : "badge-green"}">${item.verificationStatus === "SUSPENDED" ? "Suspended" : "Verified Farm"}</span>
                 </div>
+                ${item.deliveryScope === "PICKUP_ONLY" && item.pickupOutletName ? `<p class="small muted">Pickup: <strong>${escapeHtml(item.pickupOutletName)}</strong> (${escapeHtml(item.pickupOutletCounty || "")})</p>` : ""}
                 <p class="product-price">KSh ${formatKsh(item.approvedPriceKsh)} <span class="product-unit">/ ${escapeHtml(item.unit)}</span></p>
                 <div class="row" style="gap: 6px; margin-top: 6px;">
-                  <button type="button" class="btn btn-gold btn-sm" style="flex: 1;" data-action="order-now" data-id="${escapeHtml(item.id)}">Order Now</button>
-                  <button type="button" class="btn btn-primary btn-sm" style="flex: 1;" data-action="quick-add" data-id="${escapeHtml(item.id)}">Add to Cart</button>
+                  <button type="button" class="btn btn-gold btn-sm" style="flex: 1;" data-action="order-now" data-id="${escapeHtml(item.id)}" ${stock <= 0 ? "disabled" : ""}>${stock <= 0 ? "Sold Out" : "Order Now"}</button>
+                  <button type="button" class="btn btn-primary btn-sm" style="flex: 1;" data-action="quick-add" data-id="${escapeHtml(item.id)}" ${stock <= 0 ? "disabled" : ""}>Add to Cart</button>
                 </div>
               </div>
             </article>
@@ -209,6 +224,56 @@ export function renderHomeView(state) {
       </div>
     </section>
 
+    <section class="section" id="reviews-section">
+      <div class="section-header">
+        <h2>Farmer &amp; Buyer Reviews</h2>
+        <span class="badge badge-gold">Verified Community</span>
+      </div>
+      ${(() => {
+        const platReviews = (state.reviews || []).filter((r) => r.type === "PLATFORM");
+        const reviewCards = platReviews.length
+          ? `<div class="steps-grid">${platReviews
+              .slice(0, 6)
+              .map(
+                (r) => `
+              <div class="card">
+                <div class="row-between">
+                  <span class="bold small">${escapeHtml(r.authorName)}</span>
+                  <span class="badge ${r.authorRole === "FARMER" ? "badge-gold" : "badge-green"}">${escapeHtml(r.authorRole)}</span>
+                </div>
+                <p style="color: #b45309; font-size: 14px; margin: 2px 0;">${renderStarsText(r.rating)}</p>
+                <p class="muted small">${escapeHtml(r.comment)}</p>
+              </div>`
+              )
+              .join("")}</div>`
+          : `<div class="card"><p class="muted small">No community reviews yet — be the first farmer or buyer to share your experience!</p></div>`;
+        const formHtml = state.user
+          ? `
+            <form id="platform-review-form" class="card stack" style="margin-top: 12px;" novalidate>
+              <h3>Share Your AgriConnect Experience</h3>
+              <div class="form-grid">
+                <div class="field">
+                  <label for="pr-rating">Rating</label>
+                  <select id="pr-rating" name="rating" class="select">
+                    <option value="5">★★★★★ (5 — Excellent)</option>
+                    <option value="4">★★★★☆ (4 — Good)</option>
+                    <option value="3">★★★☆☆ (3 — Average)</option>
+                    <option value="2">★★☆☆☆ (2 — Needs Work)</option>
+                    <option value="1">★☆☆☆☆ (1 — Poor)</option>
+                  </select>
+                </div>
+                <div class="field" style="grid-column: span 2;">
+                  <label for="pr-comment">Your Review *</label>
+                  <input id="pr-comment" name="comment" class="input" placeholder="Tell other farmers & buyers how AgriConnect worked for you…" required />
+                </div>
+              </div>
+              <button type="submit" class="btn btn-primary btn-sm" style="align-self: flex-start;" ${state.busy ? "disabled" : ""}>Post Review</button>
+            </form>`
+          : `<div class="card-subtle small" style="margin-top: 10px;"><button type="button" class="btn btn-outline btn-sm" data-action="open-auth" data-mode="signin">Sign in</button> to share your farmer or buyer review.</div>`;
+        return reviewCards + formHtml;
+      })()}
+    </section>
+
     <footer class="app-footer">
       <p><strong>AgriConnect Kenya</strong> — Same live marketplace on Android &amp; web.</p>
       <p>On iPhone Safari: tap <strong>Share → Add to Home Screen</strong> to install AgriConnect like an app.</p>
@@ -250,15 +315,25 @@ export function renderProductModalHtml(product, state) {
         <div class="card-subtle small stack" style="gap: 4px;">
           ${product.farmName ? `<p><strong>Farm:</strong> ${escapeHtml(product.farmName)}${product.farmerCounty ? ` (${escapeHtml(product.farmerCounty)})` : ""}</p>` : ""}
           <p><strong>Delivery Coverage:</strong> ${escapeHtml(deliveryCoverageLabel(product))}</p>
+          ${product.deliveryScope === "PICKUP_ONLY" && product.pickupOutletName ? `<p><strong>Designated Pickup Outlet:</strong> ${escapeHtml(product.pickupOutletName)} (${escapeHtml(product.pickupOutletCounty || "")}) — ${escapeHtml(product.pickupOutletAddress || "")}</p>` : ""}
           <p class="muted">Zero platform delivery fee added at checkout.</p>
         </div>
+        ${(() => {
+          const pReviews = getProductRatingSummary(state.reviews, product.id);
+          if (!pReviews) return `<p class="muted small">No buyer ratings yet for this item.</p>`;
+          return `
+            <div class="card-subtle stack" style="gap: 6px;">
+              <p class="small bold" style="color: #b45309;">★ ${pReviews.avg} / 5 (${pReviews.count} verified buyer rating${pReviews.count === 1 ? "" : "s"})</p>
+              ${pReviews.list.slice(0, 4).map((r) => `<div class="small"><strong>${escapeHtml(r.authorName)}</strong> · <span style="color:#b45309;">${renderStarsText(r.rating)}</span> — ${escapeHtml(r.comment)}</div>`).join("")}
+            </div>`;
+        })()}
         <form id="product-add-form" class="row" data-product-id="${escapeHtml(product.id)}" novalidate style="gap: 8px; flex-wrap: wrap;">
           <div class="field" style="width: 110px;">
             <label for="detail-qty">Quantity</label>
             <input id="detail-qty" name="quantity" type="number" inputmode="decimal" class="input" min="1" max="${maxQty}" value="1" required />
           </div>
-          <button type="submit" name="intent" value="cart" class="btn btn-primary" style="flex: 1; margin-top: 20px;">Add to Cart</button>
-          <button type="submit" name="intent" value="order_now" class="btn btn-gold" style="flex: 1; margin-top: 20px;">Order Now</button>
+          <button type="submit" name="intent" value="cart" class="btn btn-primary" style="flex: 1; margin-top: 20px;" ${Number(product.availableQuantity || 0) <= 0 ? "disabled" : ""}>Add to Cart</button>
+          <button type="submit" name="intent" value="order_now" class="btn btn-gold" style="flex: 1; margin-top: 20px;" ${Number(product.availableQuantity || 0) <= 0 ? "disabled" : ""}>Order Now</button>
         </form>
       </div>
     </div>
@@ -319,15 +394,42 @@ export function renderCartModalHtml(state) {
         .join("")
     : `<div class="card-subtle" style="text-align: center; padding: 20px;"><p class="muted">Your cart is empty. Browse fresh produce to add items.</p></div>`;
 
-  const countyOptions = KENYAN_COUNTIES.map(
-    (c) => `<option value="${escapeHtml(c)}" ${c === defaultCounty ? "selected" : ""}>${escapeHtml(c)}</option>`
-  ).join("");
+  // Compute locked delivery counties / pickup-only outlet constraints from cart items
+  let lockedCounties = null;
+  let hasPickupOnly = false;
+  const pickupOutletsInCart = [];
+  for (const item of state.cart) {
+    const l = item.listing || {};
+    const scope = String(l.deliveryScope || (l.farmerCoversDelivery ? "COUNTRYWIDE" : "PICKUP_ONLY")).toUpperCase();
+    if (scope === "PICKUP_ONLY") {
+      hasPickupOnly = true;
+      if (l.pickupOutletName) pickupOutletsInCart.push(`${l.pickupOutletName} (${l.pickupOutletCounty || ""} — ${l.pickupOutletAddress || ""})`);
+    } else if (scope === "SPECIFIC_DESTINATIONS" && l.deliveryDestinations) {
+      const tokens = String(l.deliveryDestinations)
+        .split(",")
+        .map((s) => s.trim())
+        .filter(Boolean);
+      const matched = KENYAN_COUNTIES.filter((c) => tokens.some((t) => c.toLowerCase() === t.toLowerCase() || c.toLowerCase().includes(t.toLowerCase())));
+      const list = matched.length ? matched : tokens;
+      if (!lockedCounties) lockedCounties = list;
+      else {
+        const inter = lockedCounties.filter((c) => list.some((x) => x.toLowerCase() === c.toLowerCase()));
+        if (inter.length) lockedCounties = inter;
+      }
+    }
+  }
+  const availableCounties = lockedCounties && lockedCounties.length ? lockedCounties : KENYAN_COUNTIES;
+  const selectedCounty = availableCounties.includes(defaultCounty) ? defaultCounty : availableCounties[0];
+
+  const countyOptions = availableCounties
+    .map((c) => `<option value="${escapeHtml(c)}" ${c === selectedCounty ? "selected" : ""}>${escapeHtml(c)}</option>`)
+    .join("");
 
   const paymentInstructionsHtml = cfg
     ? `
       <div class="card-subtle small stack" style="gap: 4px;">
         <p class="bold" style="color: var(--forest);">Official Payment Instructions</p>
-        ${cfg.paybillNumber ? `<p>M-Pesa Paybill: <strong>${escapeHtml(cfg.paybillNumber)}</strong>${cfg.paybillAccountName ? ` · Name: <strong>${escapeHtml(cfg.paybillAccountName)}</strong>` : ""}</p>` : ""}
+        <p>M-Pesa Paybill: <strong>${cfg.paybillNumber ? escapeHtml(cfg.paybillNumber) : "Pending Admin Setup"}</strong>${cfg.paybillAccountName ? ` · Name: <strong>${escapeHtml(cfg.paybillAccountName)}</strong>` : ""} · <em>Unique 7-char Account Code generated on submit!</em></p>
         ${cfg.bankName ? `<p>Bank: <strong>${escapeHtml(cfg.bankName)}</strong>${cfg.bankBranch ? ` (${escapeHtml(cfg.bankBranch)})` : ""}${cfg.bankAccountNumber ? ` · A/C: <strong>${escapeHtml(cfg.bankAccountNumber)}</strong>` : ""}</p>` : ""}
       </div>
     `
@@ -380,7 +482,7 @@ export function renderCartModalHtml(state) {
                   <input id="co-address" name="deliveryAddress" class="input" placeholder="Estate, street, building or town" required />
                 </div>
                 <div class="field">
-                  <label for="co-county">Delivery County</label>
+                  <label for="co-county">Delivery County ${lockedCounties ? `<span class="badge badge-amber">Locked by Farmer</span>` : ""}</label>
                   <select id="co-county" name="deliveryCounty" class="select" data-action="checkout-county-change">${countyOptions}</select>
                 </div>
                 <div class="field">
@@ -388,13 +490,16 @@ export function renderCartModalHtml(state) {
                   <input id="co-phone" name="deliveryPhone" class="input" type="tel" placeholder="0712 345 678" value="${escapeHtml(defaultPhone)}" required />
                 </div>
                 <div class="field">
-                  <label for="co-method">Fulfilment Method</label>
+                  <label for="co-method">Fulfilment Method ${hasPickupOnly ? `<span class="badge badge-amber">Outlet Pickup Only</span>` : ""}</label>
                   <select id="co-method" name="deliveryMethod" class="select">
-                    <option value="DELIVERY">Direct Delivery</option>
-                    <option value="PICKUP">Depot Pickup</option>
-                    <option value="COURIER">County Courier</option>
+                    ${
+                      hasPickupOnly
+                        ? `<option value="PICKUP" selected>Designated Outlet Pickup (Required)</option>`
+                        : `<option value="DELIVERY">Direct Delivery</option><option value="PICKUP">Depot Pickup</option><option value="COURIER">County Courier</option>`
+                    }
                   </select>
                 </div>
+                ${pickupOutletsInCart.length ? `<div class="card-subtle small" style="grid-column: 1 / -1;"><strong>Designated Pickup Outlet:</strong> ${escapeHtml(pickupOutletsInCart.join(" · "))}</div>` : ""}
                 <div class="field">
                   <label for="co-plan">Payment Plan</label>
                   <select id="co-plan" name="paymentPlan" class="select">

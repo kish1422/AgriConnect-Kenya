@@ -737,7 +737,8 @@ private fun SuperAdminBankDetailsCard(
                 OutlinedTextField(
                     value = paybillNumber,
                     onValueChange = { paybillNumber = it },
-                    label = { Text("M-Pesa Paybill *") },
+                    label = { Text("M-Pesa Paybill (Leave blank until ready)") },
+                    placeholder = { Text("Enter your Paybill number") },
                     singleLine = true,
                     modifier = Modifier.weight(1f).testTag("sa_paybill_input"),
                 )
@@ -752,8 +753,8 @@ private fun SuperAdminBankDetailsCard(
             OutlinedTextField(
                 value = paybillAccountName,
                 onValueChange = { paybillAccountName = it },
-                label = { Text("Paybill Account Name *") },
-                placeholder = { Text("AGRICONNECT KENYA") },
+                label = { Text("Paybill Account Name") },
+                placeholder = { Text("e.g. AGRICONNECT KENYA") },
                 singleLine = true,
                 modifier = Modifier.fillMaxWidth().testTag("sa_paybill_name_input"),
             )

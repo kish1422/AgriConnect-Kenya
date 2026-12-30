@@ -334,9 +334,13 @@ fun PayOrderStkDialog(
         title = { Text("Pay Order ${order.orderId}") },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                val pbLabel = paymentConfig.paybillNumber.ifBlank { "Pending Admin Setup" }
+                val acctLabel = paymentConfig.paybillAccountName.ifBlank { "AgriConnect Kenya" }
+                val bankLabel = if (paymentConfig.bankAccountNumber.isBlank()) "Pending Admin Setup"
+                else "${paymentConfig.bankName}, Acc: ${paymentConfig.bankAccountNumber} (${paymentConfig.bankBranch})"
                 HonestNoticeBox(
-                    text = "Paybill ${paymentConfig.paybillNumber} (${paymentConfig.paybillAccountName}) • Account Ref: ${order.orderId}.\n" +
-                        "Bank: ${paymentConfig.bankName}, Acc: ${paymentConfig.bankAccountNumber} (${paymentConfig.bankBranch}).\n" +
+                    text = "Paybill: $pbLabel ($acctLabel) • Account No: ${order.paymentAccountCode.ifBlank { order.orderId }}.\n" +
+                        "Bank: $bankLabel.\n" +
                         "Daraja STK Push is in SANDBOX mode — submitting queues a server request and will NOT mark paid until confirmed.",
                     isWarning = true,
                 )

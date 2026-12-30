@@ -72,8 +72,12 @@ fun BuyerOrderDetailDialog(
         branch: String?,
     ) -> Unit,
     onCancelRefusedAllocation: (FarmerOrderAllocationDoc) -> Unit,
+    onSubmitProductReview: (listingId: String, listingName: String, orderId: String, rating: Int, comment: String) -> Unit = { _, _, _, _, _ -> },
     onDismiss: () -> Unit,
 ) {
+    var ratingTarget by remember { mutableStateOf<com.example.data.firestore.OrderItemDoc?>(null) }
+    var selectedStars by remember { mutableStateOf(5) }
+    var ratingComment by remember { mutableStateOf("") }
     val context = LocalContext.current
     var mpesaSms by remember { mutableStateOf("") }
     var chequeNo by remember { mutableStateOf("") }
@@ -99,8 +103,55 @@ fun BuyerOrderDetailDialog(
                 verticalArrangement = Arrangement.spacedBy(10.dp),
             ) {
                 Text("Status: ${order.parsedStatus.displayLabel} • Payment: ${order.parsedPaymentStatus.displayLabel}", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary)
+                val acctCode = order.paymentAccountCode.ifBlank { order.orderId }
+                Surface(
+                    color = MaterialTheme.colorScheme.surfaceContainerLow,
+                    shape = RoundedCornerShape(8.dp),
+                    border = BorderStroke(1.dp, FreshGreen.copy(alpha = 0.5f)),
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Text(
+                        "M-Pesa Paybill A/C Code: $acctCode",
+                        style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                        color = FreshGreen,
+                        modifier = Modifier.padding(10.dp),
+                    )
+                }
                 Text("Subtotal: KSh ${KenyaFormatters.formatWholeKsh(order.effectiveSubtotalKsh.toInt())} • Delivery Fee: KSh 0", style = MaterialTheme.typography.bodySmall)
                 Text("Grand Total: KSh ${KenyaFormatters.formatWholeKsh(order.totalKsh.toInt())} • Balance: KSh ${KenyaFormatters.formatWholeKsh(order.effectiveBalanceDueKsh.toInt())}", style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold))
+
+                if (order.items.isNotEmpty()) {
+                    HorizontalDivider()
+                    Text("Items Ordered", style = MaterialTheme.typography.labelLarge)
+                    order.items.forEach { item ->
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    "${KenyaFormatters.formatQuantity(item.quantity)} ${item.unit} × ${item.name}",
+                                    style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.SemiBold),
+                                )
+                                Text(
+                                    "KSh ${KenyaFormatters.formatWholeKsh(item.lineTotalKsh.toInt())}",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
+                            TextButton(
+                                onClick = {
+                                    ratingTarget = item
+                                    selectedStars = 5
+                                    ratingComment = ""
+                                },
+                                modifier = Modifier.heightIn(min = 48.dp),
+                            ) {
+                                Text("★ Rate Item")
+                            }
+                        }
+                    }
+                }
 
                 // Farmer Acceptance Status
                 if (orderAllocs.isNotEmpty()) {
@@ -172,8 +223,9 @@ fun BuyerOrderDetailDialog(
                 if (order.parsedPaymentStatus != OrderPaymentState.PAID && order.effectiveBalanceDueKsh > 0L) {
                     HorizontalDivider()
                     Text("Pay via M-Pesa Paybill", style = MaterialTheme.typography.labelLarge, color = FreshGreen)
+                    val pbText = paymentConfig.paybillNumber.ifBlank { "Pending Admin Setup" }
                     Text(
-                        "Paybill: ${paymentConfig.paybillNumber} (${paymentConfig.paybillAccountName})\nAccount: ${order.orderId}\nAmount: KSh ${KenyaFormatters.formatWholeKsh(order.effectiveBalanceDueKsh.toInt())}",
+                        "Paybill: $pbText (${paymentConfig.paybillAccountName.ifBlank { "AgriConnect Kenya" }})\nAccount No: ${order.paymentAccountCode.ifBlank { order.orderId }}\nAmount: KSh ${KenyaFormatters.formatWholeKsh(order.effectiveBalanceDueKsh.toInt())}",
                         style = MaterialTheme.typography.bodySmall,
                     )
                     OutlinedTextField(
@@ -251,6 +303,56 @@ fun BuyerOrderDetailDialog(
         },
         confirmButton = { TextButton(onClick = onDismiss) { Text("Close") } },
     )
+
+    ratingTarget?.let { item ->
+        AlertDialog(
+            onDismissRequest = { ratingTarget = null },
+            title = { Text("Rate ${item.name}") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text("Order ${order.orderId} • Verified Buyer Rating", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                        (1..5).forEach { star ->
+                            TextButton(
+                                onClick = { selectedStars = star },
+                                modifier = Modifier.heightIn(min = 48.dp),
+                            ) {
+                                Text(
+                                    if (star <= selectedStars) "★" else "☆",
+                                    style = MaterialTheme.typography.titleLarge,
+                                    color = if (star <= selectedStars) DemoAmberText else MaterialTheme.colorScheme.outline,
+                                )
+                            }
+                        }
+                    }
+                    OutlinedTextField(
+                        value = ratingComment,
+                        onValueChange = { ratingComment = it },
+                        label = { Text("Share quality & freshness feedback") },
+                        minLines = 2,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                }
+            },
+            confirmButton = {
+                Button(
+                    enabled = !isBusy && ratingComment.trim().length >= 3,
+                    onClick = {
+                        onSubmitProductReview(item.listingId, item.name, order.orderId, selectedStars, ratingComment.trim())
+                        ratingTarget = null
+                    },
+                    modifier = Modifier.heightIn(min = 48.dp),
+                ) {
+                    Text("Submit Rating")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { ratingTarget = null }, modifier = Modifier.heightIn(min = 48.dp)) {
+                    Text("Cancel")
+                }
+            },
+        )
+    }
 }
 
 @Composable

@@ -68,6 +68,9 @@ data class FarmerOrderAllocationDoc(
     val invoiceIssued: Boolean = false,
     val payoutStatus: String = "UNPAID",
     val payoutRef: String? = null,
+    val payoutMethod: String? = null,
+    val payoutNote: String? = null,
+    val autoPayoutQueuedAtMillis: Long? = null,
     val taxNote: String = "Each farmer is responsible for filing their own tax returns.",
     @ServerTimestamp val createdAt: Timestamp? = null,
     @ServerTimestamp val updatedAt: Timestamp? = null,
@@ -76,6 +79,8 @@ data class FarmerOrderAllocationDoc(
         get() = AllocationStatus.safeParse(status)
     val isPaidOut: Boolean
         get() = payoutStatus == "PAID"
+    val isAutoPayoutQueued: Boolean
+        get() = payoutStatus == "AUTO_PAYOUT_QUEUED"
 }
 
 @Keep

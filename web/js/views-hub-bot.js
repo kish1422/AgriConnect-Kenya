@@ -255,9 +255,33 @@ export function renderBuyerOrderDetailModalHtml(order, state) {
         </div>
 
         <div class="card-subtle stack" style="gap: 4px;">
+          <div class="row-between" style="flex-wrap: wrap;">
+            <span class="small">M-Pesa Account Code:</span>
+            <span class="badge badge-gold" style="font-size: 13px; letter-spacing: 0.08em;">${escapeHtml(order.paymentAccountCode || order.orderId)}</span>
+          </div>
           <p class="small">Items Subtotal: <strong>KSh ${formatKsh(order.itemsSubtotalKsh ?? order.totalKsh)}</strong></p>
           <p class="small">Platform Delivery Fee: <strong>KSh 0 (Arranged per farm coverage)</strong></p>
           <p class="bold" style="color: var(--forest);">Grand Total: KSh ${formatKsh(order.totalKsh)} · Balance Due: KSh ${formatKsh(balance)}</p>
+        </div>
+
+        <div class="stack" style="gap: 6px;">
+          <h3>Items Ordered</h3>
+          ${(order.items || [])
+            .map(
+              (it) => `
+            <div class="row-between card-subtle" style="gap: 8px; flex-wrap: wrap;">
+              <div>
+                <p class="small bold">${escapeHtml(it.name)} × ${formatQty(it.quantity)} ${escapeHtml(it.unit || "")}</p>
+                <p class="small muted">KSh ${formatKsh(it.lineTotalKsh || it.unitPriceKsh * it.quantity)}</p>
+              </div>
+              ${
+                it.listingId
+                  ? `<button type="button" class="btn btn-outline btn-sm" data-action="open-rate-item" data-order-id="${escapeHtml(order.orderId)}" data-listing-id="${escapeHtml(it.listingId)}" data-listing-name="${escapeHtml(it.name)}">★ Rate Item</button>`
+                  : ""
+              }
+            </div>`
+            )
+            .join("")}
         </div>
 
         <div class="stack" style="gap: 6px;">
@@ -283,7 +307,7 @@ export function renderBuyerOrderDetailModalHtml(order, state) {
             ? `
           <div class="card-subtle stack" style="gap: 8px;">
             <h4>Pay Unpaid Order — M-Pesa Paybill</h4>
-            <p class="small">Paybill: <strong>${escapeHtml(cfg.paybillNumber || "Set in Admin Payments")}</strong> · Account: <strong>${escapeHtml(order.orderId)}</strong> · Amount: <strong>KSh ${formatKsh(balance)}</strong></p>
+            <p class="small">Paybill: <strong>${cfg.paybillNumber ? escapeHtml(cfg.paybillNumber) : "Pending Admin Setup"}</strong> · Account No: <strong style="letter-spacing: 0.06em;">${escapeHtml(order.paymentAccountCode || order.orderId)}</strong> · Amount: <strong>KSh ${formatKsh(balance)}</strong></p>
             <form id="mpesa-claim-form" data-order-id="${escapeHtml(order.orderId)}" data-amount="${balance}" class="stack" novalidate>
               <label for="mpesa-sms-text" class="small bold">Not confirmed automatically? Forward / Paste M-Pesa SMS:</label>
               <textarea id="mpesa-sms-text" name="mpesaMessage" class="textarea" placeholder="Paste full M-Pesa confirmation message (code auto-detected)…" required></textarea>
@@ -329,6 +353,7 @@ export function openPrintableDocument({
   totals = [],
   commissionBox = null,
   paymentConfig = null,
+  paymentAccountCode = "",
   footerNote = "",
 }) {
   const win = window.open("", "_blank", "width=860,height=780");
@@ -399,8 +424,8 @@ export function openPrintableDocument({
         <div class="pay-grid">
           ${
             paymentConfig.paybillNumber
-              ? `<div><strong>M-Pesa Paybill:</strong> ${escapeHtml(paymentConfig.paybillNumber)}<br/><strong>Account Name:</strong> ${escapeHtml(paymentConfig.paybillAccountName || "AgriConnect Kenya")}<br/><strong>Reference:</strong> ${escapeHtml(docNumber || "Order ID")}</div>`
-              : ""
+              ? `<div><strong>M-Pesa Paybill:</strong> ${escapeHtml(paymentConfig.paybillNumber)}<br/><strong>Account Name:</strong> ${escapeHtml(paymentConfig.paybillAccountName || "AgriConnect Kenya")}<br/><strong>Account No:</strong> ${escapeHtml(paymentAccountCode || docNumber || "Order ID")}</div>`
+              : `<div><strong>M-Pesa Paybill:</strong> Not yet configured<br/><strong>Account No:</strong> ${escapeHtml(paymentAccountCode || docNumber || "Order ID")}</div>`
           }
           ${
             paymentConfig.bankAccountNumber

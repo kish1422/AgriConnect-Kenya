@@ -136,6 +136,7 @@ data class PublicCatalogDoc(
     val unit: String = "kg",
     val approvedPriceKsh: Long = 0L,
     val availableQuantity: Double = 0.0,
+    val initialQuantity: Double = 0.0,
     val shortDescription: String = "",
     val imageDataUrl: String? = null,
     val farmerUid: String? = null,
@@ -144,6 +145,10 @@ data class PublicCatalogDoc(
     val farmerCoversDelivery: Boolean = false,
     val deliveryScope: String = "COUNTRYWIDE",
     val deliveryDestinations: String? = null,
+    val pickupOutletId: String? = null,
+    val pickupOutletName: String? = null,
+    val pickupOutletCounty: String? = null,
+    val pickupOutletAddress: String? = null,
     val verificationStatus: String = "VERIFIED",
     val farmerListing: Boolean = false,
     val active: Boolean = false,
@@ -161,6 +166,7 @@ data class PublicCatalogDoc(
             unit = unit,
             approvedPriceKsh = approvedPriceKsh.toInt(),
             availableQuantity = availableQuantity,
+            initialQuantity = if (initialQuantity > 0.0) initialQuantity else availableQuantity,
             isDemo = false,
             imageResId = when (cat) {
                 ProduceCategory.VEGETABLES -> com.example.R.drawable.img_produce_veg
@@ -177,6 +183,10 @@ data class PublicCatalogDoc(
             farmerCoversDelivery = farmerCoversDelivery,
             deliveryScope = deliveryScope,
             deliveryDestinations = deliveryDestinations,
+            pickupOutletId = pickupOutletId,
+            pickupOutletName = pickupOutletName,
+            pickupOutletCounty = pickupOutletCounty,
+            pickupOutletAddress = pickupOutletAddress,
             verificationStatus = verificationStatus,
             farmerListing = farmerListing,
         )

@@ -116,6 +116,7 @@ fun BuyerPortalScreen(
         branch: String?,
     ) -> Unit = { _, _, _, _, _, _, _, _, _ -> },
     onCancelRefusedAllocation: (FarmerOrderAllocationDoc) -> Unit = {},
+    onSubmitProductReview: (authorName: String, listingId: String, listingName: String, orderId: String, rating: Int, comment: String) -> Unit = { _, _, _, _, _, _ -> },
     onRequestStkSandbox: (BuyerOrderDoc, String, Long) -> Unit = { _, _, _ -> },
     onSendVerificationEmail: () -> Unit = {},
     onFileComplaint: (orderId: String, category: ComplaintCategory, description: String) -> Unit,
@@ -447,6 +448,16 @@ fun BuyerPortalScreen(
                 )
             },
             onCancelRefusedAllocation = onCancelRefusedAllocation,
+            onSubmitProductReview = { listingId, listingName, orderId, rating, comment ->
+                onSubmitProductReview(
+                    existingProfile?.fullName?.ifBlank { defaultDisplayName } ?: defaultDisplayName,
+                    listingId,
+                    listingName,
+                    orderId,
+                    rating,
+                    comment,
+                )
+            },
             onDismiss = { selectedOrderForDetail = null },
         )
     }

@@ -23,6 +23,8 @@ export const COLLECTIONS = {
   FARMER_ORDER_ALLOCATIONS: "farmer_order_allocations",
   PAYMENT_CLAIMS: "payment_claims",
   NOTIFICATION_OUTBOX: "notification_outbox",
+  PICKUP_OUTLETS: "pickup_outlets",
+  REVIEWS: "reviews",
 };
 
 export const BACKEND_INTEGRATIONS = [
@@ -228,6 +230,19 @@ export function generateOrderId() {
     for (let i = 0; i < 4; i++) suffix += chars[Math.floor(Math.random() * chars.length)];
   }
   return `AC-${y}${m}${day}-${suffix}`;
+}
+
+export function generatePaymentAccountCode() {
+  const chars = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
+  let suffix = "";
+  const buf = new Uint8Array(5);
+  if (globalThis.crypto?.getRandomValues) {
+    globalThis.crypto.getRandomValues(buf);
+    for (let i = 0; i < 5; i++) suffix += chars[buf[i] % chars.length];
+  } else {
+    for (let i = 0; i < 5; i++) suffix += chars[Math.floor(Math.random() * chars.length)];
+  }
+  return `AC${suffix}`;
 }
 
 export function calculateProductPricing({

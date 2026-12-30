@@ -104,6 +104,13 @@ fun BuyerOrdersContent(
                                     text = order.orderId,
                                     style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
                                 )
+                                if (order.paymentAccountCode.isNotBlank()) {
+                                    Text(
+                                        text = "Paybill A/C: ${order.paymentAccountCode}",
+                                        style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                                        color = FreshGreen,
+                                    )
+                                }
                                 Text(
                                     text = "${order.parsedDeliveryMethod.displayLabel} • ${order.deliveryCounty}",
                                     style = MaterialTheme.typography.bodySmall,

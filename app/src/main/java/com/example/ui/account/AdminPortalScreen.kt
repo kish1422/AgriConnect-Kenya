@@ -212,7 +212,10 @@ fun AdminPortalScreen(
     onSetProductVerificationStatus: (listingId: String, name: String, newStatus: String, active: Boolean) -> Unit = { _, _, _, _ -> },
     allAllocations: List<FarmerOrderAllocationDoc> = emptyList(),
     allPaymentClaims: List<PaymentClaimDoc> = emptyList(),
-    onMarkAllocationPayoutPaid: (FarmerOrderAllocationDoc, String) -> Unit = { _, _ -> },
+    pickupOutlets: List<com.example.data.firestore.PickupOutletDoc> = emptyList(),
+    onSavePickupOutlet: (existingId: String?, name: String, county: String, address: String, hours: String, phone: String?, active: Boolean) -> Unit = { _, _, _, _, _, _, _ -> },
+    onDeletePickupOutlet: (outletId: String, name: String) -> Unit = { _, _ -> },
+    onMarkAllocationPayoutPaid: (FarmerOrderAllocationDoc, String, String, String) -> Unit = { _, _, _, _ -> },
     onRelabelOrderPaymentStatus: (BuyerOrderDoc, Boolean, String, String) -> Unit = { _, _, _, _ -> },
     onReviewPaymentClaim: (PaymentClaimDoc, Boolean, String) -> Unit = { _, _, _ -> },
     onToggleSmsNotifications: (Boolean) -> Unit = {},
@@ -487,21 +490,31 @@ fun AdminPortalScreen(
                 }
             } else if (activeTab == AdminTabKey.PRICING) {
                 item {
-                    AdminStockPricingContent(
-                        submissions = submissions,
-                        savedBatches = batches,
-                        orders = orders,
-                        catalogProducts = catalogProducts,
-                        isSuperAdmin = adminAccess.isSuperAdmin,
-                        defaultTargetMarginPercent = defaultTargetMarginPercent,
-                        isBusy = isBusy,
-                        onSaveManagedProduct = onSaveManagedProduct,
-                        onDeleteManagedProduct = onDeleteManagedProduct,
-                        onSetProductVerificationStatus = onSetProductVerificationStatus,
-                        onSaveDefaultMargin = onSaveDefaultMargin,
-                        onSaveBatch = onSaveBatchPricing,
+                    Column(
                         modifier = Modifier.widthIn(max = 760.dp),
-                    )
+                        verticalArrangement = Arrangement.spacedBy(12.dp),
+                    ) {
+                        AdminPickupOutletsCard(
+                            outlets = pickupOutlets,
+                            isBusy = isBusy,
+                            onSaveOutlet = onSavePickupOutlet,
+                            onDeleteOutlet = onDeletePickupOutlet,
+                        )
+                        AdminStockPricingContent(
+                            submissions = submissions,
+                            savedBatches = batches,
+                            orders = orders,
+                            catalogProducts = catalogProducts,
+                            isSuperAdmin = adminAccess.isSuperAdmin,
+                            defaultTargetMarginPercent = defaultTargetMarginPercent,
+                            isBusy = isBusy,
+                            onSaveManagedProduct = onSaveManagedProduct,
+                            onDeleteManagedProduct = onDeleteManagedProduct,
+                            onSetProductVerificationStatus = onSetProductVerificationStatus,
+                            onSaveDefaultMargin = onSaveDefaultMargin,
+                            onSaveBatch = onSaveBatchPricing,
+                        )
+                    }
                 }
             } else if (activeTab == AdminTabKey.ORDERS) {
                 item {
@@ -519,6 +532,7 @@ fun AdminPortalScreen(
                         AdminOrdersContent(
                             orders = orders,
                             batches = batches,
+                            allocations = allAllocations,
                             isBusy = isBusy,
                             onUpdateOrder = onUpdateOrder,
                         )
@@ -530,6 +544,10 @@ fun AdminPortalScreen(
                         modifier = Modifier.widthIn(max = 760.dp),
                         verticalArrangement = Arrangement.spacedBy(12.dp),
                     ) {
+                        AccountantFinancialLedgerCard(
+                            orders = orders,
+                            allocations = allAllocations,
+                        )
                         AdminPaymentClaimsCard(
                             claims = allPaymentClaims,
                             isBusy = isBusy,
@@ -564,7 +582,14 @@ fun AdminPortalScreen(
                 }
             } else if (activeTab == AdminTabKey.REPORTS) {
                 item {
-                    Column(modifier = Modifier.widthIn(max = 760.dp)) {
+                    Column(
+                        modifier = Modifier.widthIn(max = 760.dp),
+                        verticalArrangement = Arrangement.spacedBy(12.dp),
+                    ) {
+                        AccountantFinancialLedgerCard(
+                            orders = orders,
+                            allocations = allAllocations,
+                        )
                         AdminAnalyticsContent(
                             adminEmail = adminEmail,
                             buyers = buyers,

@@ -288,7 +288,7 @@ object FiscalPdfGenerator {
     }
 
     private fun drawPaymentBox(c: Canvas, y: Float, config: CompanyPaymentConfigDoc?, reference: String): Float {
-        if (config == null || (config.paybillNumber.isBlank() && config.bankAccountNumber.isBlank())) return y
+        if (config == null) return y
         val rect = RectF(MARGIN, y, PAGE_WIDTH - MARGIN, y + 70f)
         val p = Paint(Paint.ANTI_ALIAS_FLAG)
         p.color = GOLD_BG
@@ -308,11 +308,10 @@ object FiscalPdfGenerator {
         }
         val bodyP = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = BODY_DARK; textSize = 9f }
         c.drawText("OFFICIAL PAYMENT DETAILS", MARGIN + 12f, y + 16f, titleP)
-        if (config.paybillNumber.isNotBlank()) {
-            c.drawText("M-Pesa Paybill: ${config.paybillNumber}", MARGIN + 12f, y + 32f, bodyP)
-            c.drawText("Account Name: ${config.paybillAccountName.ifBlank { "AgriConnect Kenya" }}", MARGIN + 12f, y + 46f, bodyP)
-            c.drawText("Reference: $reference", MARGIN + 12f, y + 60f, bodyP)
-        }
+        val pbDisplay = config.paybillNumber.ifBlank { "Pending Admin Setup" }
+        c.drawText("M-Pesa Paybill: $pbDisplay", MARGIN + 12f, y + 32f, bodyP)
+        c.drawText("Account Name: ${config.paybillAccountName.ifBlank { "AgriConnect Kenya" }}", MARGIN + 12f, y + 46f, bodyP)
+        c.drawText("Account No / Ref: $reference", MARGIN + 12f, y + 60f, bodyP)
         if (config.bankAccountNumber.isNotBlank()) {
             c.drawText("Bank: ${config.bankName} (${config.bankBranch})", 310f, y + 32f, bodyP)
             c.drawText("A/C Name: ${config.bankAccountName}", 310f, y + 46f, bodyP)
@@ -538,6 +537,7 @@ object FiscalPdfGenerator {
             rightTitle = "Order Summary",
             rightRows = listOf(
                 "Order ID" to order.orderId,
+                "Paybill A/C Code" to order.paymentAccountCode.ifBlank { order.orderId },
                 "Payment Status" to order.parsedPaymentStatus.displayLabel,
                 "Plan" to order.paymentPlan,
             ),
@@ -565,7 +565,7 @@ object FiscalPdfGenerator {
             grandValue = "KSh ${KenyaFormatters.formatWholeKsh(order.effectiveBalanceDueKsh.toInt())}",
         )
         if (y < PAGE_HEIGHT - 190f) {
-            drawPaymentBox(c, y, paymentConfig, order.orderId)
+            drawPaymentBox(c, y, paymentConfig, order.paymentAccountCode.ifBlank { order.orderId })
         }
         drawFooterAndSignatures(
             c,

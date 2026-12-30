@@ -59,12 +59,12 @@ enum class EtimsStatus(val displayLabel: String) {
 @IgnoreExtraProperties
 data class CompanyPaymentConfigDoc(
     @DocumentId val id: String = "company",
-    val paybillNumber: String = "174379",
-    val paybillAccountName: String = "AgriConnect Kenya Ltd",
-    val bankName: String = "Configure Bank Name",
-    val bankAccountName: String = "AgriConnect Kenya Ltd",
-    val bankAccountNumber: String = "0000000000",
-    val bankBranch: String = "Nairobi",
+    val paybillNumber: String = "",
+    val paybillAccountName: String = "",
+    val bankName: String = "",
+    val bankAccountName: String = "",
+    val bankAccountNumber: String = "",
+    val bankBranch: String = "",
     val defaultDepositPercent: Double = 30.0,
     val darajaSandboxMode: Boolean = true,
     val etimsEnabled: Boolean = false,

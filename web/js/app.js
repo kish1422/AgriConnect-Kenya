@@ -58,6 +58,15 @@ import {
   saveCompanyPaymentConfig,
   saveVaultEndpointUrl,
   saveIntegrationConfigAndPushSecrets,
+  deleteFarmerProduct,
+  subscribePickupOutlets,
+  savePickupOutlet,
+  deletePickupOutlet,
+  subscribeReviews,
+  submitPlatformReview,
+  submitProductReview,
+  subscribeFarmerNotifications,
+  markNotificationRead,
 } from "./data.js";
 import { downloadCsv, formatEatDateKey } from "./analytics.js";
 import {
@@ -84,6 +93,11 @@ import {
   renderBuyerOrderDetailModalHtml,
   openPrintableDocument,
 } from "./views-hub-bot.js";
+import {
+  renderAdminOrderDetailModalHtml,
+  renderFarmerPayoutModalHtml,
+  renderRateItemModalHtml,
+} from "./views-modals-extra.js";
 
 const CART_STORAGE_KEY = "agriconnect_cart_v1";
 const PRODUCT_DRAFT_KEY = "agriconnect_product_draft_v1";
@@ -165,6 +179,10 @@ const state = {
   productDraft: loadProductDraft(),
   farmerProduceDraft: null,
   farmerDirectDraft: null,
+  farmerNotifications: [],
+  pickupOutlets: [],
+  editingOutlet: null,
+  reviews: [],
   checkoutCounty: "",
   orderBot: { messages: [], matched: [], county: "Nairobi", quote: null },
   guidesBot: { messages: [] },
@@ -576,7 +594,11 @@ function attachUserSubscriptions(user) {
     subscribeCollection(COLLECTIONS.PAYMENT_CLAIMS, (items) => {
       state.buyerClaims = items;
       if (state.route === "portal" || state.modal?.type === "buyer-order-detail") scheduleBackgroundRender();
-    }, "buyerUid", user.uid)
+    }, "buyerUid", user.uid),
+    subscribeFarmerNotifications(user.uid, (items) => {
+      state.farmerNotifications = items;
+      if (state.route === "portal") scheduleBackgroundRender();
+    })
   );
 
   refreshAdminSubscriptions();
@@ -789,6 +811,14 @@ function render() {
   } else if (state.modal.type === "buyer-order-detail") {
     const ord = state.buyerOrders.find((o) => o.orderId === state.modal.orderId || o.id === state.modal.orderId);
     modalRoot.innerHTML = ord ? renderBuyerOrderDetailModalHtml(ord, state) : "";
+  } else if (state.modal.type === "admin-order-detail") {
+    const ord = state.adminOrders.find((o) => o.id === state.modal.id || o.orderId === state.modal.id);
+    modalRoot.innerHTML = ord ? renderAdminOrderDetailModalHtml(ord, state) : "";
+  } else if (state.modal.type === "farmer-payout-modal") {
+    const alloc = state.adminAllocations.find((a) => a.id === state.modal.id);
+    modalRoot.innerHTML = alloc ? renderFarmerPayoutModalHtml(alloc, state) : "";
+  } else if (state.modal.type === "rate-item") {
+    modalRoot.innerHTML = renderRateItemModalHtml(state.modal, state);
   } else if (state.modal.type === "product-editor") {
     const existing = state.modal.id ? state.adminCatalog.find((p) => p.id === state.modal.id) : null;
     const costSheet = existing ? state.adminBatches.find((b) => b.id === existing.id) : null;
@@ -872,6 +902,8 @@ function readFarmerDirectFormValues(form) {
   const fd = new FormData(form);
   const scope = String(fd.get("deliveryScope") || "COUNTRYWIDE");
   return {
+    existingListingId: form.dataset.editingId || state.farmerDirectDraft?.existingListingId || "",
+    initialQuantity: form.dataset.initialQty || state.farmerDirectDraft?.initialQuantity || "",
     name: String(fd.get("name") || ""),
     category: String(fd.get("category") || "VEGETABLES"),
     grade: String(fd.get("grade") || "A"),
@@ -881,6 +913,7 @@ function readFarmerDirectFormValues(form) {
     shortDescription: String(fd.get("shortDescription") || ""),
     deliveryScope: scope,
     deliveryDestinations: String(fd.get("deliveryDestinations") || ""),
+    pickupOutletId: String(fd.get("pickupOutletId") || ""),
     farmerCoversDelivery: scope !== "PICKUP_ONLY",
     imageDataUrl: state.farmerDirectDraft?.imageDataUrl || "",
   };
@@ -1076,6 +1109,7 @@ document.addEventListener("click", async (e) => {
       ],
       rightMeta: [
         ["Order ID", ord.orderId],
+        ["Paybill A/C Code", String(ord.paymentAccountCode || ord.orderId)],
         ["Payment Plan", String(ord.paymentPlan || "FULL").replace(/_/g, " ")],
         ["Channel", String(ord.paymentChannel || "MPESA_PAYBILL").replace(/_/g, " ")],
       ],
@@ -1090,6 +1124,7 @@ document.addEventListener("click", async (e) => {
         ["Balance Due", `KSh ${formatKsh(bal)}`, true],
       ],
       paymentConfig: state.paymentConfig,
+      paymentAccountCode: ord.paymentAccountCode || ord.orderId,
       footerNote: "NOT AN eTIMS TAX INVOICE. Issued automatically after all farmers accepted.",
     });
     return;
@@ -1111,6 +1146,7 @@ document.addEventListener("click", async (e) => {
       ],
       rightMeta: [
         ["Order Reference", ord.orderId],
+        ["Paybill A/C Code", String(ord.paymentAccountCode || ord.orderId)],
         ["Payment Ref", String(ord.paymentReference || "Verified")],
       ],
       lines: (ord.items || []).map((it) => [
@@ -1122,6 +1158,7 @@ document.addEventListener("click", async (e) => {
         ["Amount Received", `KSh ${formatKsh(paid)}`, true],
       ],
       paymentConfig: state.paymentConfig,
+      paymentAccountCode: ord.paymentAccountCode || ord.orderId,
       footerNote: "Payment receipt tied to order. Retain for accounting and annual tax return records.",
     });
     return;
@@ -1460,11 +1497,94 @@ document.addEventListener("click", async (e) => {
   if (action === "mark-alloc-paid") {
     const alloc = state.adminAllocations.find((a) => a.id === el.dataset.id);
     if (!alloc) return;
-    const ref = window.prompt(`Enter payout reference (e.g. M-Pesa code) for ${alloc.farmName} (KSh ${formatKsh(alloc.netFarmerPayoutKsh)}):`);
-    if (!ref || !ref.trim()) return;
+    state.modal = { type: "farmer-payout-modal", id: alloc.id };
+    render();
+    return;
+  }
+  if (action === "open-admin-order-detail") {
+    state.modal = { type: "admin-order-detail", id: el.dataset.id };
+    render();
+    return;
+  }
+  if (action === "open-rate-item") {
+    state.modal = {
+      type: "rate-item",
+      orderId: el.dataset.orderId,
+      listingId: el.dataset.listingId,
+      listingName: el.dataset.listingName,
+      rating: 5,
+    };
+    render();
+    return;
+  }
+  if (action === "set-modal-rating") {
+    if (state.modal?.type === "rate-item") {
+      state.modal.rating = Number(el.dataset.rating || 5);
+      render();
+    }
+    return;
+  }
+  if (action === "edit-farmer-listing") {
+    const item = state.farmerCatalogListings.find((p) => p.id === el.dataset.id);
+    if (!item) return;
+    state.farmerDirectDraft = {
+      existingListingId: item.id,
+      initialQuantity: String(item.initialQuantity || item.availableQuantity || ""),
+      name: item.name || "",
+      category: item.category || "VEGETABLES",
+      grade: item.grade || "A",
+      unit: item.unit || "kg",
+      availableQuantity: String(item.availableQuantity ?? ""),
+      priceKsh: String(item.approvedPriceKsh ?? ""),
+      shortDescription: item.shortDescription || "",
+      deliveryScope: item.deliveryScope || "COUNTRYWIDE",
+      deliveryDestinations: item.deliveryDestinations || "",
+      pickupOutletId: item.pickupOutletId || "",
+      imageDataUrl: item.imageDataUrl || "",
+    };
+    window.scrollTo({ top: 0, behavior: "smooth" });
+    render();
+    return;
+  }
+  if (action === "cancel-edit-farmer-listing") {
+    state.farmerDirectDraft = null;
+    render();
+    return;
+  }
+  if (action === "delete-farmer-listing") {
+    const name = el.dataset.name || "this product";
+    if (!window.confirm(`Remove "${name}" from the live marketplace?`)) return;
     await runWithBusy(async () => {
-      await markAllocationPayoutPaid(alloc, ref.trim());
-      showSuccess(`Payout marked PAID for ${alloc.farmName}.`);
+      await deleteFarmerProduct(el.dataset.id);
+      showSuccess(`${name} removed from the marketplace.`);
+    });
+    return;
+  }
+  if (action === "mark-farmer-notif-read") {
+    await markNotificationRead(el.dataset.id);
+    return;
+  }
+  if (action === "edit-outlet") {
+    const outlet = state.pickupOutlets.find((o) => o.id === el.dataset.id);
+    if (outlet) {
+      state.editingOutlet = outlet;
+      window.scrollTo({ top: 0, behavior: "smooth" });
+      render();
+    }
+    return;
+  }
+  if (action === "cancel-edit-outlet") {
+    state.editingOutlet = null;
+    render();
+    return;
+  }
+  if (action === "delete-outlet") {
+    const name = el.dataset.name || "this outlet";
+    if (!window.confirm(`Delete pickup outlet "${name}"?`)) return;
+    await runWithBusy(async () => {
+      await deletePickupOutlet(el.dataset.id);
+      if (state.editingOutlet?.id === el.dataset.id) state.editingOutlet = null;
+      showSuccess(`${name} deleted.`);
     });
     return;
   }
@@ -1834,7 +1954,7 @@ document.addEventListener("submit", async (e) => {
         }
       : null;
     await runWithBusy(async () => {
-      const orderId = await placeOrderAtomic({
+      const res = await placeOrderAtomic({
         user: state.user,
         buyerName: state.buyerProfile?.fullName || state.user?.displayName,
         cartItems: state.cart,
@@ -1848,12 +1968,14 @@ document.addEventListener("submit", async (e) => {
         chequeBankDetails,
         smsNotificationsEnabled: Boolean(state.platformConfig?.smsNotificationsEnabled),
       });
+      const placedId = typeof res === "string" ? res : res.orderId;
+      const acctCode = typeof res === "string" ? "" : res.paymentAccountCode;
       state.cart = [];
       saveCart(state.cart);
       state.modal = null;
       state.buyerTab = "orders";
       state.route = "portal";
-      showSuccess(`Order ${orderId} placed! Farmers have been notified by email${state.platformConfig?.smsNotificationsEnabled ? " & SMS" : ""}.`);
+      showSuccess(`Order ${placedId} placed!${acctCode ? ` Paybill Account Code: ${acctCode}.` : ""} Stock updated in real time.`);
     });
     return;
   }
@@ -2025,11 +2147,83 @@ document.addEventListener("submit", async (e) => {
 
   if (form.id === "farmer-direct-listing-form") {
     const draft = readFarmerDirectFormValues(form);
+    if (draft.deliveryScope === "PICKUP_ONLY" && draft.pickupOutletId) {
+      const outlet = (state.pickupOutlets || []).find((o) => o.id === draft.pickupOutletId);
+      if (outlet) {
+        draft.pickupOutletName = outlet.name;
+        draft.pickupOutletCounty = outlet.county;
+        draft.pickupOutletAddress = outlet.address;
+      }
+    }
     state.farmerDirectDraft = draft;
     await runWithBusy(async () => {
       await publishFarmerProduct(state.user, state.farmerProfile, draft);
+      const wasEdit = Boolean(draft.existingListingId);
       state.farmerDirectDraft = null;
-      showSuccess("Product published live to the marketplace!");
+      showSuccess(wasEdit ? "Listing updated live!" : "Product published live to the marketplace!");
+    });
+    return;
+  }
+
+  if (form.id === "farmer-payout-modal-form") {
+    const alloc = state.adminAllocations.find((a) => a.id === form.dataset.allocId);
+    if (!alloc) return;
+    const fd = new FormData(form);
+    await runWithBusy(async () => {
+      await markAllocationPayoutPaid(alloc, fd.get("payoutRef"), fd.get("payoutMethod"), fd.get("payoutNote"));
+      state.modal = null;
+      showSuccess(`Payout marked PAID for ${alloc.farmName}.`);
+    });
+    return;
+  }
+
+  if (form.id === "admin-outlet-form") {
+    const fd = new FormData(form);
+    const id = form.dataset.outletId || undefined;
+    await runWithBusy(async () => {
+      await savePickupOutlet({
+        id,
+        name: fd.get("name"),
+        county: fd.get("county"),
+        address: fd.get("address"),
+        hours: fd.get("hours"),
+        phone: fd.get("phone"),
+        active: Boolean(form.querySelector('input[name="active"]')?.checked),
+      });
+      state.editingOutlet = null;
+      showSuccess(id ? "Pickup outlet updated." : "Pickup outlet added live!");
+    });
+    return;
+  }
+
+  if (form.id === "platform-review-form") {
+    const fd = new FormData(form);
+    await runWithBusy(async () => {
+      await submitPlatformReview(state.user, {
+        authorName: state.buyerProfile?.fullName || state.farmerProfile?.fullName || state.user?.displayName || "Member",
+        authorRole: state.userAccount?.role === "FARMER" ? "FARMER" : "BUYER",
+        rating: Number(fd.get("rating") || 5),
+        comment: fd.get("comment"),
+      });
+      form.reset();
+      showSuccess("Thank you! Your review is now live.");
+    });
+    return;
+  }
+
+  if (form.id === "rate-item-form") {
+    const fd = new FormData(form);
+    await runWithBusy(async () => {
+      await submitProductReview(state.user, {
+        authorName: state.buyerProfile?.fullName || state.user?.displayName || "Verified Buyer",
+        listingId: form.dataset.listingId,
+        listingName: form.dataset.listingName,
+        orderId: form.dataset.orderId,
+        rating: Number(fd.get("rating") || 5),
+        comment: fd.get("comment"),
+      });
+      state.modal = null;
+      showSuccess("Product rating submitted! Thank you.");
     });
     return;
   }
@@ -2244,6 +2438,16 @@ subscribePaymentConfig((cfg) => {
 subscribeDoc(COLLECTIONS.PLATFORM_CONFIG, "global", (cfg) => {
   state.platformConfig = cfg;
   if (state.route === "portal" || state.modal?.type === "cart") scheduleBackgroundRender();
+});
+
+subscribePickupOutlets((items) => {
+  state.pickupOutlets = items;
+  if (state.route === "portal" || state.modal?.type === "cart") scheduleBackgroundRender();
+});
+
+subscribeReviews((items) => {
+  state.reviews = items;
+  if (state.route === "home" || state.modal?.type === "product") scheduleBackgroundRender();
 });
 
 getRedirectResult(auth)

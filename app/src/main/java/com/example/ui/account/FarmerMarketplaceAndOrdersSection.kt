@@ -58,6 +58,8 @@ import android.graphics.BitmapFactory
 import com.example.data.firestore.AllocationStatus
 import com.example.data.firestore.FarmerOrderAllocationDoc
 import com.example.data.firestore.FarmerProfileDoc
+import com.example.data.firestore.NotificationOutboxDoc
+import com.example.data.firestore.PickupOutletDoc
 import com.example.data.firestore.PublicCatalogDoc
 import com.example.data.pdf.FiscalPdfGenerator
 import com.example.domain.model.ProduceCategory
@@ -74,8 +76,12 @@ import com.example.ui.theme.FreshGreenContainer
 fun FarmerDirectListingCard(
     farmerProfile: FarmerProfileDoc,
     myListings: List<PublicCatalogDoc>,
+    pickupOutlets: List<PickupOutletDoc> = emptyList(),
+    farmerNotifications: List<NotificationOutboxDoc> = emptyList(),
     isBusy: Boolean,
     onPublish: (
+        existingListingId: String?,
+        existingInitialQuantity: Double,
         farmName: String,
         county: String,
         name: String,
@@ -87,12 +93,18 @@ fun FarmerDirectListingCard(
         shortDescription: String,
         deliveryScope: String,
         deliveryDestinations: String?,
+        pickupOutlet: PickupOutletDoc?,
         imageDataUrl: String?,
     ) -> Unit,
+    onDeleteListing: (PublicCatalogDoc) -> Unit = {},
+    onMarkNotificationRead: (String) -> Unit = {},
     onOpenGuides: () -> Unit,
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
+    var editingId by rememberSaveable { mutableStateOf<String?>(null) }
+    var editingInitialQty by remember { mutableStateOf(0.0) }
+    var pendingDelete by remember { mutableStateOf<PublicCatalogDoc?>(null) }
     var name by rememberSaveable { mutableStateOf("") }
     var category by rememberSaveable { mutableStateOf(ProduceCategory.VEGETABLES) }
     var grade by rememberSaveable { mutableStateOf(ProduceGrade.A) }
@@ -102,9 +114,13 @@ fun FarmerDirectListingCard(
     var description by rememberSaveable { mutableStateOf("") }
     var deliveryScope by rememberSaveable { mutableStateOf("COUNTRYWIDE") }
     var deliveryDestinations by rememberSaveable { mutableStateOf("") }
+    var selectedOutletId by rememberSaveable { mutableStateOf<String?>(null) }
     var imageDataUrl by rememberSaveable { mutableStateOf<String?>(null) }
     var photoError by remember { mutableStateOf<String?>(null) }
     var isProcessingPhoto by remember { mutableStateOf(false) }
+
+    val activeOutlets = remember(pickupOutlets) { pickupOutlets.filter { it.active } }
+    val unreadAlerts = remember(farmerNotifications) { farmerNotifications.filter { it.status == "UNREAD" } }
 
     val photoPicker = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.PickVisualMedia()
@@ -125,6 +141,41 @@ fun FarmerDirectListingCard(
     }
 
     Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        if (unreadAlerts.isNotEmpty()) {
+            Surface(
+                color = DemoAmberBg,
+                shape = MaterialTheme.shapes.medium,
+                border = BorderStroke(1.dp, DemoAmberText.copy(alpha = 0.4f)),
+                modifier = Modifier.fillMaxWidth().testTag("farmer_low_stock_alerts_card"),
+            ) {
+                Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        "In-App Alerts (${unreadAlerts.size})",
+                        style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                        color = DemoAmberText,
+                    )
+                    unreadAlerts.take(5).forEach { alert ->
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(alert.subject, style = MaterialTheme.typography.labelLarge, color = DemoAmberText)
+                                Text(alert.body, style = MaterialTheme.typography.bodySmall, color = DemoAmberText)
+                            }
+                            TextButton(
+                                onClick = { onMarkNotificationRead(alert.id) },
+                                modifier = Modifier.heightIn(min = 48.dp),
+                            ) {
+                                Text("Dismiss")
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
         // Quick link to Farming Guides & Active Agronomy Bot
         Surface(
             color = FreshGreenContainer,
@@ -158,7 +209,36 @@ fun FarmerDirectListingCard(
             modifier = Modifier.fillMaxWidth(),
         ) {
             Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                Text("Publish Product Directly Live", style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold), color = MaterialTheme.colorScheme.primary)
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(
+                        if (editingId != null) "Edit Live Listing" else "Publish Product Directly Live",
+                        style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+                        color = MaterialTheme.colorScheme.primary,
+                    )
+                    if (editingId != null) {
+                        TextButton(
+                            onClick = {
+                                editingId = null
+                                editingInitialQty = 0.0
+                                name = ""
+                                priceText = ""
+                                qtyText = ""
+                                description = ""
+                                deliveryScope = "COUNTRYWIDE"
+                                deliveryDestinations = ""
+                                selectedOutletId = null
+                                imageDataUrl = null
+                            },
+                            modifier = Modifier.heightIn(min = 48.dp),
+                        ) {
+                            Text("Cancel")
+                        }
+                    }
+                }
                 Text("Verified farmers publish immediately live with no waiting for admin approval. Shown publicly under ${farmerProfile.farmName} (${farmerProfile.county}).", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
 
                 // MANDATORY Picture Upload
@@ -303,11 +383,41 @@ fun FarmerDirectListingCard(
                                 modifier = Modifier.fillMaxWidth().testTag("farmer_delivery_destinations_input"),
                             )
                         }
+                        if (deliveryScope == "PICKUP_ONLY") {
+                            if (activeOutlets.isEmpty()) {
+                                HonestNoticeBox(
+                                    text = "No designated pickup outlets added by Admin yet. Please ask Admin to add an outlet/shop before listing Pickup Only items.",
+                                    isWarning = true,
+                                )
+                            } else {
+                                Text("Select Designated Pickup Outlet:", style = MaterialTheme.typography.labelMedium)
+                                Row(
+                                    modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                ) {
+                                    activeOutlets.forEach { outlet ->
+                                        FilterChip(
+                                            selected = selectedOutletId == outlet.id,
+                                            onClick = { selectedOutletId = outlet.id },
+                                            label = { Text("${outlet.name} (${outlet.county})") },
+                                            modifier = Modifier.heightIn(min = 48.dp),
+                                        )
+                                    }
+                                }
+                                activeOutlets.firstOrNull { it.id == selectedOutletId }?.let { chosen ->
+                                    Text(
+                                        "${chosen.address} • ${chosen.hours}",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    )
+                                }
+                            }
+                        }
                     }
                 }
 
                 Button(
-                    enabled = !isBusy && imageDataUrl != null,
+                    enabled = !isBusy && imageDataUrl != null && (deliveryScope != "PICKUP_ONLY" || activeOutlets.any { it.id == selectedOutletId }),
                     onClick = {
                         val price = priceText.toIntOrNull() ?: 0
                         val qty = qtyText.toDoubleOrNull() ?: 0.0
@@ -315,7 +425,12 @@ fun FarmerDirectListingCard(
                             photoError = "Photo upload is mandatory before listing."
                             return@Button
                         }
+                        val chosenOutlet = if (deliveryScope == "PICKUP_ONLY") {
+                            activeOutlets.firstOrNull { it.id == selectedOutletId }
+                        } else null
                         onPublish(
+                            editingId,
+                            editingInitialQty,
                             farmerProfile.farmName,
                             farmerProfile.county,
                             name,
@@ -327,12 +442,23 @@ fun FarmerDirectListingCard(
                             description,
                             deliveryScope,
                             deliveryDestinations.trim().takeIf { deliveryScope == "SPECIFIC_DESTINATIONS" && it.isNotBlank() },
+                            chosenOutlet,
                             imageDataUrl,
                         )
+                        if (editingId != null) {
+                            editingId = null
+                            editingInitialQty = 0.0
+                        }
                     },
                     modifier = Modifier.fillMaxWidth().heightIn(min = 50.dp).testTag("farmer_direct_publish_button"),
                 ) {
-                    Text(if (imageDataUrl == null) "Upload Photo First to Publish" else "Publish Live Immediately")
+                    Text(
+                        when {
+                            imageDataUrl == null -> "Upload Photo First to Publish"
+                            editingId != null -> "Save Listing Changes"
+                            else -> "Publish Live Immediately"
+                        }
+                    )
                 }
             }
         }
@@ -340,32 +466,101 @@ fun FarmerDirectListingCard(
         if (myListings.isNotEmpty()) {
             Text("My Live Marketplace Listings (${myListings.size})", style = MaterialTheme.typography.titleMedium)
             myListings.forEach { item ->
+                val initQty = if (item.initialQuantity > 0.0) item.initialQuantity else item.availableQuantity
+                val isLow = initQty > 0.0 && item.availableQuantity <= initQty * 0.20
                 Surface(
                     color = MaterialTheme.colorScheme.surface,
                     shape = MaterialTheme.shapes.medium,
-                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                    border = BorderStroke(1.dp, if (isLow) DemoAmberText else MaterialTheme.colorScheme.outlineVariant),
                     modifier = Modifier.fillMaxWidth(),
                 ) {
-                    Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                            Text("${item.name} (Grade ${item.grade})", style = MaterialTheme.typography.titleSmall)
+                    Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                            Text("${item.name} (Grade ${item.grade})", style = MaterialTheme.typography.titleSmall, modifier = Modifier.weight(1f))
                             Text(
-                                if (item.verificationStatus == "SUSPENDED") "SUSPENDED" else "LIVE • VERIFIED",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = if (item.verificationStatus == "SUSPENDED") BelowCostRed else FreshGreen,
+                                when {
+                                    item.verificationStatus == "SUSPENDED" -> "SUSPENDED"
+                                    item.availableQuantity <= 0.0 -> "SOLD OUT"
+                                    isLow -> "LOW STOCK (≤20%)"
+                                    else -> "LIVE • VERIFIED"
+                                },
+                                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                                color = when {
+                                    item.verificationStatus == "SUSPENDED" || item.availableQuantity <= 0.0 -> BelowCostRed
+                                    isLow -> DemoAmberText
+                                    else -> FreshGreen
+                                },
                             )
                         }
-                        Text("KSh ${KenyaFormatters.formatWholeKsh(item.approvedPriceKsh.toInt())} / ${item.unit} • Qty: ${KenyaFormatters.formatQuantity(item.availableQuantity)}", style = MaterialTheme.typography.bodySmall)
+                        Text(
+                            "KSh ${KenyaFormatters.formatWholeKsh(item.approvedPriceKsh.toInt())} / ${item.unit} • Left: ${KenyaFormatters.formatQuantity(item.availableQuantity)} / ${KenyaFormatters.formatQuantity(initQty)}",
+                            style = MaterialTheme.typography.bodySmall,
+                        )
                         val coverageText = when (item.deliveryScope) {
                             "COUNTRYWIDE" -> "Delivers Countrywide"
                             "SPECIFIC_DESTINATIONS" -> "Delivers to: ${item.deliveryDestinations.orEmpty().ifBlank { "Specified areas" }}"
-                            else -> "Farm Pickup Only"
+                            else -> "Pickup: ${item.pickupOutletName.orEmpty().ifBlank { "Designated Outlet" }}"
                         }
                         Text(coverageText, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                            OutlinedButton(
+                                onClick = {
+                                    editingId = item.id
+                                    editingInitialQty = initQty
+                                    name = item.name
+                                    category = ProduceCategory.entries.firstOrNull { it.name == item.category } ?: ProduceCategory.VEGETABLES
+                                    grade = ProduceGrade.entries.firstOrNull { it.name == item.grade } ?: ProduceGrade.A
+                                    unit = item.unit
+                                    priceText = item.approvedPriceKsh.toString()
+                                    qtyText = item.availableQuantity.toString()
+                                    description = item.shortDescription
+                                    deliveryScope = item.deliveryScope.ifBlank { "COUNTRYWIDE" }
+                                    deliveryDestinations = item.deliveryDestinations.orEmpty()
+                                    selectedOutletId = item.pickupOutletId
+                                    imageDataUrl = item.imageDataUrl
+                                },
+                                modifier = Modifier.weight(1f).heightIn(min = 48.dp).testTag("farmer_edit_listing_${item.id}"),
+                            ) {
+                                Text("Edit")
+                            }
+                            OutlinedButton(
+                                onClick = { pendingDelete = item },
+                                modifier = Modifier.weight(1f).heightIn(min = 48.dp).testTag("farmer_delete_listing_${item.id}"),
+                            ) {
+                                Text("Remove", color = BelowCostRed)
+                            }
+                        }
                     }
                 }
             }
         }
+    }
+
+    pendingDelete?.let { target ->
+        AlertDialog(
+            onDismissRequest = { pendingDelete = null },
+            title = { Text("Remove ${target.name}?") },
+            text = { Text("This will remove ${target.name} from the live marketplace immediately. Existing orders are unaffected.") },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        onDeleteListing(target)
+                        pendingDelete = null
+                    },
+                    modifier = Modifier.heightIn(min = 48.dp),
+                ) {
+                    Text("Remove", color = BelowCostRed)
+                }
+            },
+            dismissButton = {
+                TextButton(
+                    onClick = { pendingDelete = null },
+                    modifier = Modifier.heightIn(min = 48.dp),
+                ) {
+                    Text("Cancel")
+                }
+            },
+        )
     }
 }
 

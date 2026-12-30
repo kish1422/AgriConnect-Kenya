@@ -53,6 +53,7 @@ import com.example.ui.theme.BelowCostRed
 fun AdminOrdersContent(
     orders: List<BuyerOrderDoc>,
     batches: List<AdminBatchDoc> = emptyList(),
+    allocations: List<com.example.data.firestore.FarmerOrderAllocationDoc> = emptyList(),
     isBusy: Boolean,
     onUpdateOrder: (
         order: BuyerOrderDoc,
@@ -66,6 +67,7 @@ fun AdminOrdersContent(
 ) {
     var filter by remember { mutableStateOf<OrderFulfillmentStatus?>(null) }
     var editingOrder by remember { mutableStateOf<BuyerOrderDoc?>(null) }
+    var detailOrder by remember { mutableStateOf<BuyerOrderDoc?>(null) }
     var selectedStatus by remember { mutableStateOf(OrderFulfillmentStatus.ORDER_RECEIVED) }
     var statusNote by remember { mutableStateOf("") }
     var markPaid by remember { mutableStateOf(false) }
@@ -140,6 +142,13 @@ fun AdminOrdersContent(
                         ) {
                             Column(modifier = Modifier.weight(1f)) {
                                 Text(order.orderId, style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold))
+                                if (order.paymentAccountCode.isNotBlank()) {
+                                    Text(
+                                        "Paybill A/C: ${order.paymentAccountCode}",
+                                        style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                                        color = com.example.ui.theme.FreshGreen,
+                                    )
+                                }
                                 Text(
                                     "${order.buyerName} • ${order.deliveryPhoneE164} • ${order.deliveryCounty}",
                                     style = MaterialTheme.typography.bodySmall,
@@ -205,6 +214,16 @@ fun AdminOrdersContent(
 
                         HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
 
+                        androidx.compose.material3.OutlinedButton(
+                            onClick = { detailOrder = order },
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .heightIn(min = 48.dp)
+                                .testTag("admin_view_order_detail_${order.orderId}"),
+                        ) {
+                            Text("View Full Details")
+                        }
+
                         Button(
                             onClick = {
                                 selectedStatus = order.parsedStatus
@@ -228,6 +247,14 @@ fun AdminOrdersContent(
                 }
             }
         }
+    }
+
+    detailOrder?.let { targetDetail ->
+        AdminOrderDetailDialog(
+            order = targetDetail,
+            allocations = allocations,
+            onDismiss = { detailOrder = null },
+        )
     }
 
     val target = editingOrder

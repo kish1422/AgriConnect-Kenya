@@ -27,6 +27,7 @@ import com.example.data.auth.attemptAutoSignIn
 import com.example.data.auth.authStateFlow
 import com.example.data.firestore.AccountRepository
 import com.example.data.firestore.OrderRepository
+import com.example.data.firestore.OutletAndReviewRepository
 import com.example.data.firestore.PaymentRepository
 import com.example.data.firestore.PlatformConfigDoc
 import com.example.data.firestore.PlatformConfigRepository
@@ -88,6 +89,7 @@ class MainActivity : ComponentActivity() {
                                 orderRepository = sharedDb?.let { OrderRepository(it) },
                                 paymentRepository = sharedDb?.let { PaymentRepository(it) },
                                 accountRepository = sharedDb?.let { AccountRepository(it) },
+                                outletAndReviewRepository = sharedDb?.let { OutletAndReviewRepository(it) },
                             )
                         }
                     }
@@ -196,6 +198,7 @@ class MainActivity : ComponentActivity() {
                         defaultBuyerName = currentUser?.displayName.orEmpty(),
                         isPlacingOrder = homeState.isPlacingOrder,
                         lastPlacedOrderId = homeState.lastPlacedOrderId,
+                        lastPlacedPaymentAccountCode = homeState.lastPlacedPaymentAccountCode,
                         feedback = homeState.marketplaceFeedback,
                         onDismissFeedback = homeViewModel::dismissFeedback,
                         onUpdateQuantity = homeViewModel::updateCartQuantity,

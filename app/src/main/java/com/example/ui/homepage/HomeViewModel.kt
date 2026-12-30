@@ -9,10 +9,12 @@ import com.example.data.firestore.CartItem
 import com.example.data.firestore.ChequeBankDetailsDoc
 import com.example.data.firestore.DeliveryMethod
 import com.example.data.firestore.OrderRepository
+import com.example.data.firestore.OutletAndReviewRepository
 import com.example.data.firestore.PaymentChannel
 import com.example.data.firestore.PaymentPlan
 import com.example.data.firestore.PaymentRepository
 import com.example.data.firestore.PlatformConfigDoc
+import com.example.data.firestore.computeProductRatingMap
 import com.example.domain.model.ProduceCategory
 import com.example.domain.model.PublicProductListing
 import com.example.domain.repository.MarketplaceRepository
@@ -37,6 +39,7 @@ class HomeViewModel(
     private val orderRepository: OrderRepository? = null,
     private val paymentRepository: PaymentRepository? = null,
     private val accountRepository: AccountRepository? = null,
+    private val outletAndReviewRepository: OutletAndReviewRepository? = null,
 ) : ViewModel() {
 
     private val _searchQuery = MutableStateFlow("")
@@ -55,6 +58,49 @@ class HomeViewModel(
     init {
         observeMarketplace()
         observePaymentConfig()
+        observeReviews()
+    }
+
+    private fun observeReviews() {
+        val repo = outletAndReviewRepository ?: return
+        viewModelScope.launch {
+            repo.observeReviews()
+                .catch { err ->
+                    if (err is CancellationException) throw err
+                    Log.w(TAG, "Reviews unavailable", err)
+                }
+                .collect { reviews ->
+                    _uiState.update {
+                        it.copy(
+                            reviews = reviews,
+                            productRatings = computeProductRatingMap(reviews),
+                        )
+                    }
+                }
+        }
+    }
+
+    fun submitPlatformReview(authorName: String, authorRole: String, rating: Int, comment: String) {
+        val repo = outletAndReviewRepository ?: return
+        viewModelScope.launch {
+            repo.submitPlatformReview(authorName, authorRole, rating, comment).fold(
+                onSuccess = {
+                    _uiState.update {
+                        it.copy(marketplaceFeedback = MarketplaceFeedback("Thank you! Your review has been published."))
+                    }
+                },
+                onFailure = { err ->
+                    _uiState.update {
+                        it.copy(
+                            marketplaceFeedback = MarketplaceFeedback(
+                                err.message ?: "Could not post review. Please sign in first.",
+                                isError = true,
+                            )
+                        )
+                    }
+                },
+            )
+        }
     }
 
     private fun observePaymentConfig() {
@@ -233,7 +279,7 @@ class HomeViewModel(
     }
 
     fun clearLastPlacedOrder() {
-        _uiState.update { it.copy(lastPlacedOrderId = null) }
+        _uiState.update { it.copy(lastPlacedOrderId = null, lastPlacedPaymentAccountCode = null) }
     }
 
     fun placeOrder(
@@ -274,14 +320,15 @@ class HomeViewModel(
                 chequeBankDetails = chequeBankDetails,
             )
             result.fold(
-                onSuccess = { orderId ->
+                onSuccess = { placed ->
                     _uiState.update {
                         it.copy(
                             isPlacingOrder = false,
                             cartItems = emptyList(),
-                            lastPlacedOrderId = orderId,
+                            lastPlacedOrderId = placed.orderId,
+                            lastPlacedPaymentAccountCode = placed.paymentAccountCode,
                             marketplaceFeedback = MarketplaceFeedback(
-                                "Order $orderId placed (${paymentPlan.displayLabel}). Use $orderId as your payment reference."
+                                "Order ${placed.orderId} placed! M-Pesa Paybill Account No: ${placed.paymentAccountCode}"
                             ),
                         )
                     }

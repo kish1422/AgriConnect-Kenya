@@ -161,11 +161,10 @@ fun AdminAllocationsAndPayoutsCard(
     orders: List<BuyerOrderDoc>,
     allocations: List<FarmerOrderAllocationDoc>,
     isBusy: Boolean,
-    onMarkPayoutPaid: (FarmerOrderAllocationDoc, String) -> Unit,
+    onMarkPayoutPaid: (FarmerOrderAllocationDoc, String, String, String) -> Unit,
     onRelabelOrder: (BuyerOrderDoc, Boolean, String, String) -> Unit,
 ) {
     var payTarget by remember { mutableStateOf<FarmerOrderAllocationDoc?>(null) }
-    var payoutRef by remember { mutableStateOf("") }
     var relabelTarget by remember { mutableStateOf<BuyerOrderDoc?>(null) }
     var relabelRef by remember { mutableStateOf("") }
     var relabelNote by remember { mutableStateOf("") }
@@ -208,14 +207,29 @@ fun AdminAllocationsAndPayoutsCard(
                             })
                         }
                         Text("Gross: KSh ${KenyaFormatters.formatWholeKsh(a.grossAmountKsh.toInt())} | 5% Fee: KSh ${KenyaFormatters.formatWholeKsh(a.commissionAmountKsh.toInt())} | Net Owed: KSh ${KenyaFormatters.formatWholeKsh(a.netFarmerPayoutKsh.toInt())}", style = MaterialTheme.typography.bodySmall)
-                        Text("Payout: ${a.payoutStatus}${a.payoutRef?.let { " • Ref: $it" }.orEmpty()}", style = MaterialTheme.typography.labelSmall)
-                        if ((a.parsedStatus == AllocationStatus.ACCEPTED || a.parsedStatus == AllocationStatus.COMPLETED) && !a.isPaidOut) {
+                        Text(
+                            "Payout: ${
+                                when (a.payoutStatus) {
+                                    "AUTO_PAYOUT_QUEUED" -> "AUTO-QUEUED (Awaiting Daraja B2C / Bank API)"
+                                    else -> a.payoutStatus
+                                }
+                            }${a.payoutMethod?.let { " via $it" }.orEmpty()}${a.payoutRef?.let { " • Ref: $it" }.orEmpty()}",
+                            style = MaterialTheme.typography.labelSmall.copy(
+                                fontWeight = if (a.isAutoPayoutQueued) FontWeight.Bold else FontWeight.Normal,
+                            ),
+                            color = when {
+                                a.isPaidOut -> FreshGreen
+                                a.isAutoPayoutQueued -> DemoAmberText
+                                else -> MaterialTheme.colorScheme.onSurfaceVariant
+                            },
+                        )
+                        if ((a.parsedStatus == AllocationStatus.ACCEPTED || a.parsedStatus == AllocationStatus.COMPLETED || a.isAutoPayoutQueued) && !a.isPaidOut) {
                             OutlinedButton(
                                 enabled = !isBusy,
-                                onClick = { payTarget = a; payoutRef = "" },
-                                modifier = Modifier.heightIn(min = 48.dp),
+                                onClick = { payTarget = a },
+                                modifier = Modifier.heightIn(min = 48.dp).testTag("record_payout_${a.id}"),
                             ) {
-                                Text("Mark Farmer Payout Paid")
+                                Text("Record Farmer Payout")
                             }
                         }
                     }
@@ -248,19 +262,14 @@ fun AdminAllocationsAndPayoutsCard(
     }
 
     payTarget?.let { target ->
-        AlertDialog(
-            onDismissRequest = { payTarget = null },
-            title = { Text("Pay ${target.farmName}") },
-            text = {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text("Net owed after 5% commission: KSh ${KenyaFormatters.formatWholeKsh(target.netFarmerPayoutKsh.toInt())}")
-                    OutlinedTextField(value = payoutRef, onValueChange = { payoutRef = it }, label = { Text("M-Pesa / Bank Payout Reference") }, singleLine = true)
-                }
+        StyledFarmerPayoutDialog(
+            target = target,
+            isBusy = isBusy,
+            onConfirm = { ref, method, note ->
+                onMarkPayoutPaid(target, ref, method, note)
+                payTarget = null
             },
-            confirmButton = {
-                TextButton(onClick = { onMarkPayoutPaid(target, payoutRef); payTarget = null }) { Text("Confirm Paid") }
-            },
-            dismissButton = { TextButton(onClick = { payTarget = null }) { Text("Cancel") } },
+            onDismiss = { payTarget = null },
         )
     }
 

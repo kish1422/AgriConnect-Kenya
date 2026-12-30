@@ -235,6 +235,7 @@ service cloud.firestore {
              data.unit is string && data.unit.size() >= 1 && data.unit.size() <= 40 &&
              data.approvedPriceKsh is int && data.approvedPriceKsh > 0 && data.approvedPriceKsh <= 10000000 &&
              (!('availableQuantity' in data) || (isNumber(data.availableQuantity) && data.availableQuantity >= 0)) &&
+             (!('initialQuantity' in data) || (isNumber(data.initialQuantity) && data.initialQuantity >= 0)) &&
              data.shortDescription is string && data.shortDescription.size() >= 2 && data.shortDescription.size() <= 400 &&
              (!('imageDataUrl' in data) || isValidImageDataUrl(data.imageDataUrl)) &&
              (!('farmerUid' in data) || data.farmerUid == null || (data.farmerUid is string && isValidId(data.farmerUid))) &&
@@ -243,6 +244,10 @@ service cloud.firestore {
              (!('farmerCoversDelivery' in data) || data.farmerCoversDelivery is bool) &&
              (!('deliveryScope' in data) || data.deliveryScope in ['COUNTRYWIDE', 'SPECIFIC_DESTINATIONS', 'PICKUP_ONLY']) &&
              (!('deliveryDestinations' in data) || data.deliveryDestinations == null || (data.deliveryDestinations is string && data.deliveryDestinations.size() <= 250)) &&
+             (!('pickupOutletId' in data) || data.pickupOutletId == null || (data.pickupOutletId is string && data.pickupOutletId.size() <= 128)) &&
+             (!('pickupOutletName' in data) || data.pickupOutletName == null || (data.pickupOutletName is string && data.pickupOutletName.size() <= 120)) &&
+             (!('pickupOutletCounty' in data) || data.pickupOutletCounty == null || (data.pickupOutletCounty is string && data.pickupOutletCounty.size() <= 40)) &&
+             (!('pickupOutletAddress' in data) || data.pickupOutletAddress == null || (data.pickupOutletAddress is string && data.pickupOutletAddress.size() <= 250)) &&
              (!('verificationStatus' in data) || data.verificationStatus in ['PENDING_VERIFICATION', 'VERIFIED', 'SUSPENDED']) &&
              (!('farmerListing' in data) || data.farmerListing is bool) &&
              data.active is bool &&
@@ -297,6 +302,7 @@ service cloud.firestore {
              (!('allFarmersAccepted' in data) || data.allFarmersAccepted is bool) &&
              (!('hasFarmerRefusal' in data) || data.hasFarmerRefusal is bool) &&
              (!('commissionTotalKsh' in data) || (data.commissionTotalKsh is int && data.commissionTotalKsh >= 0)) &&
+             (!('paymentAccountCode' in data) || data.paymentAccountCode == null || (data.paymentAccountCode is string && data.paymentAccountCode.size() >= 6 && data.paymentAccountCode.size() <= 10)) &&
              (!('chequeBankDetails' in data) || data.chequeBankDetails == null || data.chequeBankDetails is map) &&
              (!('relabelNote' in data) || data.relabelNote == null || (data.relabelNote is string && data.relabelNote.size() <= 400)) &&
              isTimestampNotFuture(data.createdAt) &&
@@ -312,12 +318,12 @@ service cloud.firestore {
     }
 
     function isValidCompanyPaymentConfig(data) {
-      return data.paybillNumber is string && data.paybillNumber.size() >= 3 && data.paybillNumber.size() <= 20 &&
-             data.paybillAccountName is string && data.paybillAccountName.size() >= 2 && data.paybillAccountName.size() <= 100 &&
-             data.bankName is string && data.bankName.size() >= 2 && data.bankName.size() <= 100 &&
-             data.bankAccountName is string && data.bankAccountName.size() >= 2 && data.bankAccountName.size() <= 100 &&
-             data.bankAccountNumber is string && data.bankAccountNumber.size() >= 4 && data.bankAccountNumber.size() <= 40 &&
-             data.bankBranch is string && data.bankBranch.size() >= 2 && data.bankBranch.size() <= 80 &&
+      return data.paybillNumber is string && data.paybillNumber.size() <= 20 &&
+             data.paybillAccountName is string && data.paybillAccountName.size() <= 100 &&
+             data.bankName is string && data.bankName.size() <= 100 &&
+             data.bankAccountName is string && data.bankAccountName.size() <= 100 &&
+             data.bankAccountNumber is string && data.bankAccountNumber.size() <= 40 &&
+             data.bankBranch is string && data.bankBranch.size() <= 80 &&
              isNumber(data.defaultDepositPercent) && data.defaultDepositPercent >= 1 && data.defaultDepositPercent <= 99 &&
               data.darajaSandboxMode is bool &&
               data.etimsEnabled is bool &&
@@ -751,9 +757,10 @@ service cloud.firestore {
                        ]) &&
                        incoming().keys().hasOnly([
                          'name', 'category', 'grade', 'unit', 'approvedPriceKsh',
-                         'availableQuantity', 'shortDescription', 'imageDataUrl',
+                         'availableQuantity', 'initialQuantity', 'shortDescription', 'imageDataUrl',
                          'farmerUid', 'farmName', 'farmerCounty', 'farmerCoversDelivery',
                          'deliveryScope', 'deliveryDestinations',
+                         'pickupOutletId', 'pickupOutletName', 'pickupOutletCounty', 'pickupOutletAddress',
                          'verificationStatus', 'farmerListing',
                          'active', 'publishedAt', 'updatedAt'
                        ]) &&
@@ -780,9 +787,10 @@ service cloud.firestore {
                        ]) &&
                        incoming().keys().hasOnly([
                          'name', 'category', 'grade', 'unit', 'approvedPriceKsh',
-                         'availableQuantity', 'shortDescription', 'imageDataUrl',
+                         'availableQuantity', 'initialQuantity', 'shortDescription', 'imageDataUrl',
                          'farmerUid', 'farmName', 'farmerCounty', 'farmerCoversDelivery',
                          'deliveryScope', 'deliveryDestinations',
+                         'pickupOutletId', 'pickupOutletName', 'pickupOutletCounty', 'pickupOutletAddress',
                          'verificationStatus', 'farmerListing',
                          'active', 'publishedAt', 'updatedAt'
                        ]) &&
@@ -796,15 +804,28 @@ service cloud.firestore {
                            incoming().farmerListing == existing().farmerListing &&
                            incoming().diff(existing()).affectedKeys().hasOnly([
                              'name', 'category', 'grade', 'unit', 'approvedPriceKsh',
-                             'availableQuantity', 'shortDescription', 'imageDataUrl',
+                             'availableQuantity', 'initialQuantity', 'shortDescription', 'imageDataUrl',
                              'farmerCoversDelivery', 'deliveryScope', 'deliveryDestinations',
+                             'pickupOutletId', 'pickupOutletName', 'pickupOutletCounty', 'pickupOutletAddress',
                              'active', 'updatedAt'
                            ]) &&
                            'imageDataUrl' in incoming() && incoming().imageDataUrl is string && incoming().imageDataUrl.size() > 50
+                         ) ||
+                         (
+                           isBuyer() &&
+                           incoming().diff(existing()).affectedKeys().hasOnly([
+                             'availableQuantity', 'updatedAt'
+                           ]) &&
+                           'availableQuantity' in existing() &&
+                           'availableQuantity' in incoming() &&
+                           isNumber(incoming().availableQuantity) &&
+                           incoming().availableQuantity >= 0 &&
+                           incoming().availableQuantity < existing().availableQuantity
                          )
                        );
 
-      allow delete: if hasDuty('STOCK_AND_PRICING');
+      allow delete: if hasDuty('STOCK_AND_PRICING') ||
+                       (isApprovedFarmer() && existing().farmerUid == request.auth.uid && existing().farmerListing == true);
     }
 
     // --- 8. ADMIN SETTINGS ---
@@ -862,7 +883,7 @@ service cloud.firestore {
                          'orderId', 'buyerUid', 'buyerName', 'items', 'totalKsh',
                          'itemsSubtotalKsh', 'deliveryFeeKsh', 'deliveryBreakdown',
                          'farmerUids', 'allFarmersAccepted', 'hasFarmerRefusal',
-                         'commissionTotalKsh', 'chequeBankDetails',
+                         'commissionTotalKsh', 'paymentAccountCode', 'chequeBankDetails',
                          'deliveryAddress', 'deliveryCounty', 'deliveryPhoneE164',
                          'deliveryMethod', 'deliveryNotes', 'status', 'paymentStatus',
                          'paymentPlan', 'paymentChannel', 'depositPercent',
@@ -1363,10 +1384,15 @@ service cloud.firestore {
                          (
                            (hasDuty('ORDERS_AND_DISPATCH') || hasDuty('PAYMENTS_AND_BILLING')) &&
                            incoming().diff(existing()).affectedKeys().hasOnly([
-                             'status', 'invoiceIssued', 'payoutStatus', 'payoutRef', 'updatedAt'
+                             'status', 'invoiceIssued', 'payoutStatus', 'payoutRef',
+                             'payoutMethod', 'payoutNote', 'autoPayoutQueuedAtMillis', 'updatedAt'
                            ]) &&
                            incoming().status in ['PENDING_ACCEPTANCE', 'ACCEPTED', 'REFUSED', 'BUYER_CANCELLED', 'COMPLETED'] &&
-                           incoming().payoutStatus in ['UNPAID', 'PAID'] &&
+                           incoming().payoutStatus in ['UNPAID', 'AUTO_PAYOUT_QUEUED', 'PAID', 'FAILED'] &&
+                           (!('payoutMethod' in incoming()) || incoming().payoutMethod == null || (incoming().payoutMethod is string && incoming().payoutMethod.size() <= 60)) &&
+                           (!('payoutNote' in incoming()) || incoming().payoutNote == null || (incoming().payoutNote is string && incoming().payoutNote.size() <= 300)) &&
+                           (!('payoutRef' in incoming()) || incoming().payoutRef == null || (incoming().payoutRef is string && incoming().payoutRef.size() <= 120)) &&
+                           (!('autoPayoutQueuedAtMillis' in incoming()) || incoming().autoPayoutQueuedAtMillis == null || incoming().autoPayoutQueuedAtMillis is int) &&
                            isTimestampNotFuture(incoming().updatedAt)
                          )
                        );
@@ -1440,15 +1466,65 @@ service cloud.firestore {
                        incoming().orderId is string && isValidId(incoming().orderId) &&
                        incoming().recipientUid is string && incoming().recipientUid.size() <= 128 &&
                        incoming().recipientRole in ['FARMER', 'ADMIN', 'BUYER'] &&
-                       incoming().channel in ['EMAIL', 'SMS'] &&
+                       incoming().channel in ['EMAIL', 'SMS', 'IN_APP'] &&
                        incoming().subject is string && incoming().subject.size() <= 160 &&
                        incoming().body is string && incoming().body.size() <= 1500 &&
-                       incoming().status in ['QUEUED', 'SKIPPED_SMS_DISABLED'] &&
+                       incoming().status in ['QUEUED', 'SKIPPED_SMS_DISABLED', 'UNREAD'] &&
                        isTimestampNotFuture(incoming().createdAt);
-      allow update: if isValidId(notifId) &&
-                       (isSuperAdmin() || hasDuty('ORDERS_AND_DISPATCH')) &&
-                       incoming().status in ['QUEUED', 'SENT', 'FAILED', 'SKIPPED_SMS_DISABLED'];
+      allow update: if isValidId(notifId) && (
+                       ((isSuperAdmin() || hasDuty('ORDERS_AND_DISPATCH')) &&
+                        incoming().status in ['QUEUED', 'SENT', 'FAILED', 'SKIPPED_SMS_DISABLED', 'READ']) ||
+                       (isSignedIn() && resource.data.recipientUid == request.auth.uid &&
+                        incoming().diff(existing()).affectedKeys().hasOnly(['status']) &&
+                        incoming().status == 'READ')
+                     );
       allow delete: if false;
+    }
+
+    // --- 31. DESIGNATED PICKUP OUTLETS / SHOPS (ADMIN-MANAGED, PUBLIC READ) ---
+    match /pickup_outlets/{outletId} {
+      allow get, list: if true;
+      allow create, update: if isValidId(outletId) &&
+                               (hasDuty('STOCK_AND_PRICING') || isSuperAdmin()) &&
+                               incoming().name is string && incoming().name.size() >= 2 && incoming().name.size() <= 120 &&
+                               incoming().county is string && incoming().county.size() >= 2 && incoming().county.size() <= 40 &&
+                               incoming().address is string && incoming().address.size() >= 3 && incoming().address.size() <= 250 &&
+                               (!('hours' in incoming()) || incoming().hours == null || (incoming().hours is string && incoming().hours.size() <= 100)) &&
+                               (!('phone' in incoming()) || incoming().phone == null || (incoming().phone is string && incoming().phone.size() <= 30)) &&
+                               incoming().active is bool &&
+                               isTimestampNotFuture(incoming().createdAt) &&
+                               isTimestampNotFuture(incoming().updatedAt) &&
+                               incoming().keys().hasOnly(['name', 'county', 'address', 'hours', 'phone', 'active', 'createdAt', 'updatedAt']);
+      allow delete: if isValidId(outletId) && (hasDuty('STOCK_AND_PRICING') || isSuperAdmin());
+    }
+
+    // --- 32. PLATFORM REVIEWS & VERIFIED BUYER PRODUCT RATINGS ---
+    match /reviews/{reviewId} {
+      allow get, list: if true;
+      allow create: if isValidId(reviewId) &&
+                       isSignedIn() &&
+                       incoming().authorUid == request.auth.uid &&
+                       incoming().authorName is string && incoming().authorName.size() >= 2 && incoming().authorName.size() <= 100 &&
+                       incoming().authorRole in ['BUYER', 'FARMER'] &&
+                       incoming().type in ['PLATFORM', 'PRODUCT'] &&
+                       incoming().rating is int && incoming().rating >= 1 && incoming().rating <= 5 &&
+                       incoming().comment is string && incoming().comment.size() >= 3 && incoming().comment.size() <= 600 &&
+                       (
+                         incoming().type == 'PLATFORM' ||
+                         (
+                           isBuyer() &&
+                           'listingId' in incoming() && incoming().listingId is string && isValidId(incoming().listingId) &&
+                           'orderId' in incoming() && incoming().orderId is string && isValidId(incoming().orderId) &&
+                           (!('listingName' in incoming()) || incoming().listingName == null || (incoming().listingName is string && incoming().listingName.size() <= 100))
+                         )
+                       ) &&
+                       isTimestampNotFuture(incoming().createdAt) &&
+                       incoming().keys().hasOnly([
+                         'type', 'authorUid', 'authorName', 'authorRole', 'rating', 'comment',
+                         'listingId', 'listingName', 'orderId', 'createdAt'
+                       ]);
+      allow update: if false;
+      allow delete: if isValidId(reviewId) && isSignedIn() && (resource.data.authorUid == request.auth.uid || isSuperAdmin());
     }
   }
 }

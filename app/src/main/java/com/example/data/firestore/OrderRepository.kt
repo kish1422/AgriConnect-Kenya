@@ -20,6 +20,11 @@ import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.tasks.await
 import kotlin.math.floor
 
+data class PlacedOrderResult(
+    val orderId: String,
+    val paymentAccountCode: String,
+)
+
 class OrderRepository(
     private val db: FirebaseFirestore,
     private val auth: FirebaseAuth = Firebase.auth,
@@ -131,8 +136,9 @@ class OrderRepository(
         depositPercent: Double = 30.0,
         smsNotificationsEnabled: Boolean = false,
         chequeBankDetails: ChequeBankDetailsDoc? = null,
-    ): Result<String> {
+    ): Result<PlacedOrderResult> {
         val orderId = generateUniqueOrderId()
+        val paymentAccountCode = generatePaymentAccountCode()
         val path = "${FirestoreCollections.BUYER_ORDERS}/$orderId"
         return try {
             val uid = requireUserId()
@@ -147,6 +153,31 @@ class OrderRepository(
                 ?: throw IllegalArgumentException("Enter a valid Kenyan phone number (07XX, 01XX, or +254...).")
             val cleanNotes = deliveryNotes.trim().take(500)
             val cleanBuyerName = buyerName.trim().take(100).ifBlank { "AgriConnect Buyer" }
+
+            // Validate stock availability and farmer-locked destinations before placing order
+            cartItems.forEach { cartItem ->
+                val l = cartItem.listing
+                if (l.availableQuantity <= 0.0) {
+                    throw IllegalStateException("${l.name} is currently sold out.")
+                }
+                if (cartItem.quantity.toDouble() > l.availableQuantity) {
+                    throw IllegalStateException(
+                        "Only ${KenyaFormatters.formatQuantity(l.availableQuantity)} ${l.unit} of ${l.name} remaining in stock."
+                    )
+                }
+                if (l.deliveryScope == "SPECIFIC_DESTINATIONS" && !l.deliveryDestinations.isNullOrBlank()) {
+                    val allowed = l.deliveryDestinations.split(",", ";", "/")
+                        .map { it.trim().lowercase() }
+                        .filter { it.isNotBlank() }
+                    val countyLower = deliveryCounty.trim().lowercase()
+                    val matched = allowed.any { countyLower.contains(it) || it.contains(countyLower) }
+                    if (allowed.isNotEmpty() && !matched) {
+                        throw IllegalStateException(
+                            "${l.name} only delivers to: ${l.deliveryDestinations}. Please select an eligible county."
+                        )
+                    }
+                }
+            }
 
             // Group per farmer for allocations & 5% commission (ZERO delivery fee charged)
             val deliverySummary = DeliveryCalculator.calculateCartDelivery(cartItems, deliveryCounty)
@@ -207,6 +238,7 @@ class OrderRepository(
             val orderRef = db.collection(FirestoreCollections.BUYER_ORDERS).document(orderId)
             val orderPayload = mutableMapOf<String, Any>(
                 "orderId" to orderId,
+                "paymentAccountCode" to paymentAccountCode,
                 "buyerUid" to uid,
                 "buyerName" to cleanBuyerName,
                 "items" to orderItemsMaps,
@@ -254,6 +286,71 @@ class OrderRepository(
                 )
             }
             batch.set(orderRef, orderPayload)
+
+            // Real-time stock decrement + 20% low-stock farmer alerts (IN_APP + EMAIL + optional SMS)
+            cartItems.forEach { cartItem ->
+                val l = cartItem.listing
+                if (!l.isDemo && l.id.isNotBlank()) {
+                    val newQty = (l.availableQuantity - cartItem.quantity.toDouble()).coerceAtLeast(0.0)
+                    batch.update(
+                        db.collection(FirestoreCollections.PUBLIC_CATALOG).document(l.id),
+                        mapOf(
+                            "availableQuantity" to newQty,
+                            "updatedAt" to FieldValue.serverTimestamp(),
+                        )
+                    )
+                    val initialQty = if (l.initialQuantity > 0.0) l.initialQuantity else l.availableQuantity
+                    val fUid = l.farmerUid
+                    if (!fUid.isNullOrBlank() && initialQty > 0.0 && newQty <= initialQty * 0.20) {
+                        val pctLeft = ((newQty / initialQty) * 100.0).toInt().coerceAtLeast(0)
+                        val lowMsg = "Low stock alert: ${l.name} has ${KenyaFormatters.formatQuantity(newQty)} ${l.unit} remaining ($pctLeft% of ${KenyaFormatters.formatQuantity(initialQty)} ${l.unit} uploaded). Restock soon."
+                        batch.set(
+                            db.collection(FirestoreCollections.NOTIFICATION_OUTBOX).document(),
+                            mapOf(
+                                "orderId" to orderId,
+                                "recipientUid" to fUid,
+                                "recipientRole" to "FARMER",
+                                "channel" to "IN_APP",
+                                "subject" to "Low Stock: ${l.name} ($pctLeft% left)",
+                                "body" to lowMsg.take(1500),
+                                "status" to "UNREAD",
+                                "createdByUid" to uid,
+                                "createdAt" to FieldValue.serverTimestamp(),
+                            )
+                        )
+                        batch.set(
+                            db.collection(FirestoreCollections.NOTIFICATION_OUTBOX).document(),
+                            mapOf(
+                                "orderId" to orderId,
+                                "recipientUid" to fUid,
+                                "recipientRole" to "FARMER",
+                                "channel" to "EMAIL",
+                                "subject" to "Low Stock Alert: ${l.name} ($pctLeft% remaining)",
+                                "body" to lowMsg.take(1500),
+                                "status" to "QUEUED",
+                                "createdByUid" to uid,
+                                "createdAt" to FieldValue.serverTimestamp(),
+                            )
+                        )
+                        if (smsNotificationsEnabled) {
+                            batch.set(
+                                db.collection(FirestoreCollections.NOTIFICATION_OUTBOX).document(),
+                                mapOf(
+                                    "orderId" to orderId,
+                                    "recipientUid" to fUid,
+                                    "recipientRole" to "FARMER",
+                                    "channel" to "SMS",
+                                    "subject" to "Low Stock: ${l.name}",
+                                    "body" to lowMsg.take(300),
+                                    "status" to "QUEUED",
+                                    "createdByUid" to uid,
+                                    "createdAt" to FieldValue.serverTimestamp(),
+                                )
+                            )
+                        }
+                    }
+                }
+            }
 
             deliverySummary.groups.forEachIndexed { idx, group ->
                 val fUid = group.farmerUid ?: return@forEachIndexed
@@ -342,9 +439,9 @@ class OrderRepository(
 
             val notifRef = db.collection(FirestoreCollections.BUYER_NOTIFICATIONS).document()
             val dueNote = when (paymentPlan) {
-                PaymentPlan.FULL -> "Total KSh ${KenyaFormatters.formatWholeKsh(totalKsh.toInt())} via ${paymentChannel.displayLabel} (Ref: $orderId)."
-                PaymentPlan.DEPOSIT -> "Deposit KSh ${KenyaFormatters.formatWholeKsh(depositRequired.toInt())} (${KenyaFormatters.formatQuantity(safeDepositPct)}%) due now (Ref: $orderId)."
-                PaymentPlan.PAY_AFTER_DELIVERY -> "Approved Pay After Delivery — pay upon delivery (Ref: $orderId)."
+                PaymentPlan.FULL -> "Total KSh ${KenyaFormatters.formatWholeKsh(totalKsh.toInt())} via ${paymentChannel.displayLabel} (A/C: $paymentAccountCode)."
+                PaymentPlan.DEPOSIT -> "Deposit KSh ${KenyaFormatters.formatWholeKsh(depositRequired.toInt())} (${KenyaFormatters.formatQuantity(safeDepositPct)}%) due now (A/C: $paymentAccountCode)."
+                PaymentPlan.PAY_AFTER_DELIVERY -> "Approved Pay After Delivery — pay upon delivery (A/C: $paymentAccountCode)."
             }
             batch.set(
                 notifRef,
@@ -360,7 +457,7 @@ class OrderRepository(
             )
             batch.commit().await()
 
-            Result.success(orderId)
+            Result.success(PlacedOrderResult(orderId = orderId, paymentAccountCode = paymentAccountCode))
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
@@ -527,6 +624,9 @@ class OrderRepository(
                 )
             }.await()
 
+            if (markPaid) {
+                autoQueueOrderAllocations(order.orderId)
+            }
             Result.success(Unit)
         } catch (e: CancellationException) {
             throw e
@@ -717,27 +817,32 @@ class OrderRepository(
     suspend fun markAllocationPayoutPaid(
         allocation: FarmerOrderAllocationDoc,
         payoutReference: String,
+        payoutMethod: String = "MPESA_B2C",
+        payoutNote: String = "",
     ): Result<Unit> = runCatching {
         val adminUid = requireUserId()
         val cleanRef = payoutReference.trim().uppercase().take(120)
+        val cleanMethod = payoutMethod.trim().uppercase().take(40).ifBlank { "MPESA_B2C" }
+        val cleanNote = payoutNote.trim().take(400)
         require(cleanRef.length >= 3) { "Enter a valid payout reference (M-Pesa / Bank ref)." }
+        val payload = mutableMapOf<String, Any>(
+            "payoutStatus" to "PAID",
+            "payoutRef" to cleanRef,
+            "payoutMethod" to cleanMethod,
+            "status" to AllocationStatus.COMPLETED.name,
+            "updatedAt" to FieldValue.serverTimestamp(),
+        )
+        if (cleanNote.isNotEmpty()) payload["payoutNote"] = cleanNote
         db.collection(FirestoreCollections.FARMER_ORDER_ALLOCATIONS)
             .document(allocation.id)
-            .update(
-                mapOf(
-                    "payoutStatus" to "PAID",
-                    "payoutRef" to cleanRef,
-                    "status" to AllocationStatus.COMPLETED.name,
-                    "updatedAt" to FieldValue.serverTimestamp(),
-                )
-            )
+            .update(payload)
             .await()
         runCatching {
             db.collection(FirestoreCollections.ADMIN_AUDIT_LOGS).add(
                 mapOf(
                     "actionType" to "FARMER_PAYOUT_PAID",
                     "targetId" to allocation.id,
-                    "summary" to "Paid ${allocation.farmName} net KSh ${allocation.netFarmerPayoutKsh} (5% fee KSh ${allocation.commissionAmountKsh}), Ref $cleanRef.",
+                    "summary" to "Paid ${allocation.farmName} net KSh ${allocation.netFarmerPayoutKsh} via $cleanMethod (5% fee KSh ${allocation.commissionAmountKsh}), Ref $cleanRef.${if (cleanNote.isNotEmpty()) " Note: $cleanNote" else ""}",
                     "actorUid" to adminUid,
                     "createdAtMillis" to System.currentTimeMillis(),
                     "createdAt" to FieldValue.serverTimestamp(),
@@ -817,6 +922,9 @@ class OrderRepository(
                 )
             )
             .await()
+        if (confirm) {
+            autoQueueOrderAllocations(claim.orderId)
+        }
     }
 
     /** Admin / Finance override to relabel an order as PAID or UNPAID when auto-verification fails. */
@@ -851,6 +959,9 @@ class OrderRepository(
         if (cleanRef.isNotBlank()) update["paymentReference"] = cleanRef
 
         db.collection(FirestoreCollections.BUYER_ORDERS).document(order.orderId).update(update).await()
+        if (markAsPaid) {
+            autoQueueOrderAllocations(order.orderId)
+        }
         runCatching {
             db.collection(FirestoreCollections.ADMIN_AUDIT_LOGS).add(
                 mapOf(
@@ -862,6 +973,32 @@ class OrderRepository(
                     "createdAt" to FieldValue.serverTimestamp(),
                 )
             ).await()
+        }
+    }
+
+    private suspend fun autoQueueOrderAllocations(orderId: String) {
+        runCatching {
+            val snap = db.collection(FirestoreCollections.FARMER_ORDER_ALLOCATIONS)
+                .whereEqualTo("orderId", orderId)
+                .get()
+                .await()
+            val nowMs = System.currentTimeMillis()
+            val batch = db.batch()
+            var changed = 0
+            snap.documents.forEach { doc ->
+                if (doc.getString("payoutStatus") == "UNPAID") {
+                    batch.update(
+                        doc.reference,
+                        mapOf(
+                            "payoutStatus" to "AUTO_PAYOUT_QUEUED",
+                            "autoPayoutQueuedAtMillis" to nowMs,
+                            "updatedAt" to FieldValue.serverTimestamp(),
+                        )
+                    )
+                    changed++
+                }
+            }
+            if (changed > 0) batch.commit().await()
         }
     }
 }

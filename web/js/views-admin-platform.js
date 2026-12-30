@@ -170,28 +170,28 @@ export function renderAdminPlatformTab(state) {
         </div>
         <div class="form-grid">
           <div class="field">
-            <label for="sa-bank-name">Bank Name *</label>
-            <input id="sa-bank-name" name="bankName" class="input" placeholder="e.g. Equity Bank Kenya" value="${escapeHtml(state.paymentConfig?.bankName || "")}" required />
+            <label for="sa-bank-name">Bank Name</label>
+            <input id="sa-bank-name" name="bankName" class="input" placeholder="Enter your bank name" value="${escapeHtml(state.paymentConfig?.bankName || "")}" />
           </div>
           <div class="field">
-            <label for="sa-bank-acct-name">Account Name *</label>
-            <input id="sa-bank-acct-name" name="bankAccountName" class="input" placeholder="AgriConnect Kenya Ltd" value="${escapeHtml(state.paymentConfig?.bankAccountName || "")}" required />
+            <label for="sa-bank-acct-name">Account Name</label>
+            <input id="sa-bank-acct-name" name="bankAccountName" class="input" placeholder="Company account name" value="${escapeHtml(state.paymentConfig?.bankAccountName || "")}" />
           </div>
           <div class="field">
-            <label for="sa-bank-acct-no">Account Number *</label>
-            <input id="sa-bank-acct-no" name="bankAccountNumber" class="input" placeholder="e.g. 0110000123456" value="${escapeHtml(state.paymentConfig?.bankAccountNumber || "")}" required />
+            <label for="sa-bank-acct-no">Account Number</label>
+            <input id="sa-bank-acct-no" name="bankAccountNumber" class="input" placeholder="Enter bank account number" value="${escapeHtml(state.paymentConfig?.bankAccountNumber || "")}" />
           </div>
           <div class="field">
-            <label for="sa-bank-branch">Branch *</label>
-            <input id="sa-bank-branch" name="bankBranch" class="input" placeholder="e.g. Moi Avenue Nairobi" value="${escapeHtml(state.paymentConfig?.bankBranch || "")}" required />
+            <label for="sa-bank-branch">Branch</label>
+            <input id="sa-bank-branch" name="bankBranch" class="input" placeholder="Enter bank branch" value="${escapeHtml(state.paymentConfig?.bankBranch || "")}" />
           </div>
           <div class="field">
-            <label for="sa-paybill">M-Pesa Paybill Number *</label>
-            <input id="sa-paybill" name="paybillNumber" class="input" placeholder="e.g. 522522" value="${escapeHtml(state.paymentConfig?.paybillNumber || "")}" required />
+            <label for="sa-paybill">M-Pesa Paybill Number (leave blank until ready)</label>
+            <input id="sa-paybill" name="paybillNumber" class="input" placeholder="Enter your Paybill number" value="${escapeHtml(state.paymentConfig?.paybillNumber || "")}" />
           </div>
           <div class="field">
-            <label for="sa-paybill-name">Paybill Account Name *</label>
-            <input id="sa-paybill-name" name="paybillAccountName" class="input" placeholder="e.g. AGRICONNECT KENYA" value="${escapeHtml(state.paymentConfig?.paybillAccountName || "")}" required />
+            <label for="sa-paybill-name">Paybill Account Name</label>
+            <input id="sa-paybill-name" name="paybillAccountName" class="input" placeholder="Business name on Paybill" value="${escapeHtml(state.paymentConfig?.paybillAccountName || "")}" />
           </div>
           <div class="field">
             <label for="sa-deposit-pct">Default Deposit %</label>
@@ -199,7 +199,7 @@ export function renderAdminPlatformTab(state) {
           </div>
         </div>
         <div class="row-between" style="flex-wrap: wrap;">
-          <span class="muted small">Updates checkout &amp; invoices in real time across Android and Web.</span>
+          <span class="muted small">Paybill stays blank until you enter it. Each order gets a unique 7-character Account Code automatically.</span>
           <button type="submit" class="btn btn-primary btn-sm" ${state.busy ? "disabled" : ""}>Save Bank &amp; Paybill Details</button>
         </div>
       </form>

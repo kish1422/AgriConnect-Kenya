@@ -13,6 +13,7 @@ import {
   collection,
   doc,
   getDoc,
+  getDocs,
   setDoc,
   updateDoc,
   deleteDoc,
@@ -30,6 +31,7 @@ import {
   KENYAN_COUNTIES,
   normalizeKenyanPhone,
   generateOrderId,
+  generatePaymentAccountCode,
   slugifyBatchKey,
   calculateProductPricing,
   orderStatusLabel,
@@ -273,8 +275,10 @@ export async function placeOrderAtomic({
   const phoneE164 = normalizeKenyanPhone(deliveryPhone);
   if (!phoneE164) throw new Error("Enter a valid Kenyan phone number (07XX, 01XX, or +254...).");
   const orderId = generateOrderId();
+  const paymentAccountCode = generatePaymentAccountCode();
   const orderItems = [];
   const deliveryCalcItems = [];
+  const stockUpdates = [];
 
   for (const item of cartItems) {
     const listing = item.listing || {};
@@ -282,9 +286,21 @@ export async function placeOrderAtomic({
     const unitPrice = Math.round(Number(listing.approvedPriceKsh || 0));
     if (unitPrice <= 0) throw new Error(`Price unavailable for ${listing.name || "item"}.`);
     const qty = Math.max(1, Number(item.quantity || 1));
+    const availableQty = listing.availableQuantity != null ? Number(listing.availableQuantity) : null;
+    if (availableQty != null && Number.isFinite(availableQty) && availableQty >= 0 && qty > availableQty) {
+      throw new Error(`Only ${availableQty} ${listing.unit || "unit"} of ${listing.name} left in stock.`);
+    }
     const lineTotal = Math.round(unitPrice * qty);
     const scope = String(listing.deliveryScope || (listing.farmerCoversDelivery ? "COUNTRYWIDE" : "PICKUP_ONLY")).toUpperCase();
     const coversDelivery = scope !== "PICKUP_ONLY";
+    const destText = String(listing.deliveryDestinations || "").trim();
+    if (scope === "SPECIFIC_DESTINATIONS" && destText) {
+      const allowed = destText.split(",").map((s) => s.trim().toLowerCase()).filter(Boolean);
+      const chosen = String(deliveryCounty || "").trim().toLowerCase();
+      if (allowed.length && !allowed.some((a) => a === chosen || chosen.includes(a) || a.includes(chosen))) {
+        throw new Error(`${listing.name} only delivers to: ${destText}.`);
+      }
+    }
     orderItems.push({
       listingId: listing.id,
       name: listing.name || "Produce Item",
@@ -309,8 +325,22 @@ export async function placeOrderAtomic({
       farmerCounty: listing.farmerCounty || "Nairobi",
       farmerCoversDelivery: coversDelivery,
       deliveryScope: scope,
-      deliveryDestinations: String(listing.deliveryDestinations || "").trim(),
+      deliveryDestinations: destText,
     });
+    if (availableQty != null && Number.isFinite(availableQty) && availableQty > 0) {
+      const newQty = Number(Math.max(0, availableQty - qty).toFixed(2));
+      const initialQty = Number(listing.initialQuantity || availableQty);
+      stockUpdates.push({
+        listingId: listing.id,
+        name: listing.name || "Produce Item",
+        unit: listing.unit || "kg",
+        farmerUid: listing.farmerUid || null,
+        farmName: listing.farmName || "Farm",
+        previousQty: availableQty,
+        newQty,
+        initialQty: initialQty > 0 ? initialQty : availableQty,
+      });
+    }
   }
 
   if (!orderItems.length) throw new Error("Your cart has no valid items.");
@@ -323,6 +353,7 @@ export async function placeOrderAtomic({
 
   const orderPayload = {
     orderId,
+    paymentAccountCode,
     buyerUid: user.uid,
     buyerName: String(buyerName || user.displayName || "AgriConnect Buyer").trim().slice(0, 100),
     items: orderItems,
@@ -360,7 +391,7 @@ export async function placeOrderAtomic({
     statusHistory: [
       {
         status: "ORDER_PLACED",
-        note: "Order placed via web (zero platform delivery fee)",
+        note: `Order placed (Paybill Account Code: ${paymentAccountCode})`,
         changedAtMillis: Date.now(),
       },
     ],
@@ -377,9 +408,59 @@ export async function placeOrderAtomic({
     };
   }
 
-  // Single atomic writeBatch commit: 1 round trip, zero heavy catalog reads!
+  // Single atomic writeBatch commit: 1 round trip including stock decrement & alerts!
   const batch = writeBatch(db);
   batch.set(doc(db, COLLECTIONS.BUYER_ORDERS, orderId), orderPayload);
+
+  for (const su of stockUpdates) {
+    if (su.newQty < su.previousQty) {
+      batch.update(doc(db, COLLECTIONS.PUBLIC_CATALOG, su.listingId), {
+        availableQuantity: su.newQty,
+        updatedAt: serverTimestamp(),
+      });
+    }
+    const threshold = su.initialQty * 0.2;
+    if (su.farmerUid && su.newQty <= threshold) {
+      const pctLeft = su.initialQty > 0 ? Math.round((su.newQty / su.initialQty) * 100) : 0;
+      const alertTitle = `Low Stock (${pctLeft}% left): ${su.name}`;
+      const alertBody = `${su.name} on ${su.farmName} is down to ${su.newQty} ${su.unit} out of ${su.initialQty} ${su.unit} (${pctLeft}% remaining). Please restock or update your listing.`;
+      batch.set(doc(collection(db, COLLECTIONS.NOTIFICATION_OUTBOX)), {
+        recipientUid: su.farmerUid,
+        createdByUid: user.uid,
+        recipientRole: "FARMER",
+        orderId,
+        channel: "IN_APP",
+        subject: alertTitle,
+        body: alertBody,
+        status: "UNREAD",
+        createdAt: serverTimestamp(),
+      });
+      batch.set(doc(collection(db, COLLECTIONS.NOTIFICATION_OUTBOX)), {
+        recipientUid: su.farmerUid,
+        createdByUid: user.uid,
+        recipientRole: "FARMER",
+        orderId,
+        channel: "EMAIL",
+        subject: alertTitle,
+        body: alertBody,
+        status: "QUEUED",
+        createdAt: serverTimestamp(),
+      });
+      if (smsNotificationsEnabled) {
+        batch.set(doc(collection(db, COLLECTIONS.NOTIFICATION_OUTBOX)), {
+          recipientUid: su.farmerUid,
+          createdByUid: user.uid,
+          recipientRole: "FARMER",
+          orderId,
+          channel: "SMS",
+          subject: alertTitle.slice(0, 60),
+          body: `AgriConnect Low Stock: ${su.name} has ${su.newQty} ${su.unit} (${pctLeft}%) left. Restock soon.`,
+          status: "QUEUED",
+          createdAt: serverTimestamp(),
+        });
+      }
+    }
+  }
 
   for (const group of delivery.groups) {
     if (!group.farmerUid) continue;
@@ -460,7 +541,7 @@ export async function placeOrderAtomic({
   });
 
   await batch.commit();
-  return orderId;
+  return { orderId, paymentAccountCode };
 }
 
 export async function fileBuyerComplaint(user, buyerName, orderId, category, description) {
@@ -611,8 +692,42 @@ export async function publishFarmerProduct(user, farmerProfile, data) {
   if (deliveryScope === "SPECIFIC_DESTINATIONS" && deliveryDestinations.length < 2) {
     throw new Error("Enter the towns or counties you deliver to.");
   }
+  const pickupOutletId = deliveryScope === "PICKUP_ONLY" ? String(data.pickupOutletId || "").trim() : "";
+  const pickupOutletName = deliveryScope === "PICKUP_ONLY" ? String(data.pickupOutletName || "").trim().slice(0, 120) : "";
+  const pickupOutletCounty = deliveryScope === "PICKUP_ONLY" ? String(data.pickupOutletCounty || "").trim().slice(0, 40) : "";
+  const pickupOutletAddress = deliveryScope === "PICKUP_ONLY" ? String(data.pickupOutletAddress || "").trim().slice(0, 250) : "";
+
+  const isEdit = Boolean(data.existingListingId);
   const slug = slugifyBatchKey(cleanName, data.grade || "A", cleanUnit);
-  const listingId = `farm-${slug.replace(/[^a-zA-Z0-9_-]/g, "_").slice(0, 38)}-${Date.now() % 100000}`;
+  const listingId = isEdit
+    ? data.existingListingId
+    : `farm-${slug.replace(/[^a-zA-Z0-9_-]/g, "_").slice(0, 38)}-${Date.now() % 100000}`;
+
+  if (isEdit) {
+    const updatePayload = {
+      name: cleanName,
+      category: data.category || "VEGETABLES",
+      grade: data.grade || "A",
+      unit: cleanUnit,
+      approvedPriceKsh: price,
+      availableQuantity: qty,
+      initialQuantity: Number(data.initialQuantity || qty) >= qty ? Number(data.initialQuantity || qty) : qty,
+      shortDescription: String(data.shortDescription || "").trim().slice(0, 400) || `Fresh Grade ${data.grade || "A"} ${cleanName} from ${farmerProfile.farmName}.`,
+      farmerCoversDelivery: deliveryScope !== "PICKUP_ONLY",
+      deliveryScope,
+      deliveryDestinations: deliveryDestinations || null,
+      pickupOutletId: pickupOutletId || null,
+      pickupOutletName: pickupOutletName || null,
+      pickupOutletCounty: pickupOutletCounty || null,
+      pickupOutletAddress: pickupOutletAddress || null,
+      imageDataUrl: cleanImg,
+      active: data.active !== false,
+      updatedAt: serverTimestamp(),
+    };
+    await updateDoc(doc(db, COLLECTIONS.PUBLIC_CATALOG, listingId), updatePayload);
+    return listingId;
+  }
+
   const payload = {
     name: cleanName,
     category: data.category || "VEGETABLES",
@@ -620,6 +735,7 @@ export async function publishFarmerProduct(user, farmerProfile, data) {
     unit: cleanUnit,
     approvedPriceKsh: price,
     availableQuantity: qty,
+    initialQuantity: qty,
     shortDescription: String(data.shortDescription || "").trim().slice(0, 400) || `Fresh Grade ${data.grade || "A"} ${cleanName} from ${farmerProfile.farmName}.`,
     active: true,
     farmerUid: user.uid,
@@ -634,8 +750,16 @@ export async function publishFarmerProduct(user, farmerProfile, data) {
     updatedAt: serverTimestamp(),
   };
   if (deliveryDestinations) payload.deliveryDestinations = deliveryDestinations;
+  if (pickupOutletId) payload.pickupOutletId = pickupOutletId;
+  if (pickupOutletName) payload.pickupOutletName = pickupOutletName;
+  if (pickupOutletCounty) payload.pickupOutletCounty = pickupOutletCounty;
+  if (pickupOutletAddress) payload.pickupOutletAddress = pickupOutletAddress;
   await setDoc(doc(db, COLLECTIONS.PUBLIC_CATALOG, listingId), payload);
   return listingId;
+}
+
+export async function deleteFarmerProduct(listingId) {
+  await deleteDoc(doc(db, COLLECTIONS.PUBLIC_CATALOG, listingId));
 }
 
 export async function respondToAllocation(alloc, accept, refusalReason = "") {
@@ -894,12 +1018,42 @@ export async function setProductVerificationStatus(listingId, newStatus, active)
   });
 }
 
-export async function markAllocationPayoutPaid(alloc, payoutRef) {
+export async function markAllocationPayoutPaid(alloc, payoutRef, payoutMethod = "M-Pesa B2C", payoutNote = "") {
+  const cleanRef = String(payoutRef || "").trim().slice(0, 120);
+  if (!cleanRef) throw new Error("Enter a payout reference code.");
   await updateDoc(doc(db, COLLECTIONS.FARMER_ORDER_ALLOCATIONS, alloc.id), {
     payoutStatus: "PAID",
-    payoutRef: String(payoutRef || "").trim().slice(0, 100),
+    payoutRef: cleanRef,
+    payoutMethod: String(payoutMethod || "M-Pesa B2C").trim().slice(0, 60),
+    payoutNote: String(payoutNote || "").trim().slice(0, 300) || null,
     updatedAt: serverTimestamp(),
   });
+}
+
+async function autoQueueOrderAllocations(orderId) {
+  try {
+    const q = query(collection(db, COLLECTIONS.FARMER_ORDER_ALLOCATIONS), where("orderId", "==", orderId));
+    const snap = await getDocs(q);
+    if (snap.empty) return 0;
+    const batch = writeBatch(db);
+    let queued = 0;
+    const now = Date.now();
+    snap.forEach((d) => {
+      const a = d.data();
+      if (a.payoutStatus === "UNPAID") {
+        batch.update(d.ref, {
+          payoutStatus: "AUTO_PAYOUT_QUEUED",
+          autoPayoutQueuedAtMillis: now,
+          updatedAt: serverTimestamp(),
+        });
+        queued += 1;
+      }
+    });
+    if (queued > 0) await batch.commit();
+    return queued;
+  } catch {
+    return 0;
+  }
 }
 
 export async function reviewPaymentClaim(adminUid, claim, confirm, note) {
@@ -923,6 +1077,7 @@ export async function reviewPaymentClaim(adminUid, claim, confirm, note) {
         relabelNote: note || "Confirmed from payment claim",
         updatedAt: serverTimestamp(),
       });
+      await autoQueueOrderAllocations(claim.orderId);
     }
   }
 }
@@ -937,6 +1092,9 @@ export async function relabelOrderPaymentStatus(order, markAsPaid, reference, no
     relabelNote: String(note || (markAsPaid ? "Manually marked Paid" : "Manually marked Unpaid")).trim().slice(0, 300),
     updatedAt: serverTimestamp(),
   });
+  if (markAsPaid) {
+    await autoQueueOrderAllocations(order.orderId || order.id);
+  }
 }
 
 export async function updateOrderStatus(order, newStatus, note = "") {
@@ -1098,12 +1256,9 @@ export async function saveCompanyPaymentConfig(user, data) {
   const bankBranch = String(data.bankBranch || "").trim().slice(0, 80);
   const depositPercent = Math.max(1, Math.min(99, Math.round(Number(data.defaultDepositPercent || 50))));
 
-  if (paybillNumber.length < 3) throw new Error("Enter a valid M-Pesa Paybill number (at least 3 digits).");
-  if (paybillAccountName.length < 2) throw new Error("Enter the Paybill account name.");
-  if (bankName.length < 2) throw new Error("Enter the company bank name.");
-  if (bankAccountName.length < 2) throw new Error("Enter the company bank account name.");
-  if (bankAccountNumber.length < 4) throw new Error("Enter a valid bank account number.");
-  if (bankBranch.length < 2) throw new Error("Enter the bank branch name.");
+  if (!paybillNumber && !bankAccountNumber) {
+    throw new Error("Enter at least an M-Pesa Paybill number or a Bank Account number.");
+  }
 
   await setDoc(doc(db, COLLECTIONS.PUBLIC_PAYMENT_CONFIG, "company"), {
     paybillNumber,
@@ -1244,4 +1399,138 @@ export async function saveIntegrationConfigAndPushSecrets({
     message: `${integration.title}: ${storedKeys.length} key(s) securely stored in backend Secret Manager.`,
   };
 }
+
+// ---------------- PICKUP OUTLETS / SHOPS ----------------
+
+export function subscribePickupOutlets(onData, onError = null) {
+  return onSnapshot(
+    collection(db, COLLECTIONS.PICKUP_OUTLETS),
+    (snap) => {
+      const items = snap.docs
+        .map((d) => ({ id: d.id, ...d.data() }))
+        .sort((a, b) => String(a.county || "").localeCompare(String(b.county || "")));
+      onData(items);
+    },
+    (err) => {
+      if (onError) onError(err);
+      else onData([]);
+    }
+  );
+}
+
+export async function savePickupOutlet(data) {
+  const name = String(data.name || "").trim().slice(0, 120);
+  const county = String(data.county || "").trim().slice(0, 40);
+  const address = String(data.address || "").trim().slice(0, 250);
+  const hours = String(data.hours || "").trim().slice(0, 100);
+  const phone = String(data.phone || "").trim().slice(0, 30);
+  if (name.length < 2) throw new Error("Enter the outlet/shop name.");
+  if (!KENYAN_COUNTIES.includes(county)) throw new Error("Select a valid county.");
+  if (address.length < 3) throw new Error("Enter the outlet street address or landmark.");
+
+  const outletId = data.id || `outlet-${Date.now()}-${Math.floor(Math.random() * 1000)}`;
+  const ref = doc(db, COLLECTIONS.PICKUP_OUTLETS, outletId);
+  const snap = await getDoc(ref);
+  await setDoc(ref, {
+    name,
+    county,
+    address,
+    hours: hours || null,
+    phone: phone || null,
+    active: data.active !== false,
+    createdAt: snap.exists() ? snap.data().createdAt || serverTimestamp() : serverTimestamp(),
+    updatedAt: serverTimestamp(),
+  });
+  return outletId;
+}
+
+export async function deletePickupOutlet(outletId) {
+  await deleteDoc(doc(db, COLLECTIONS.PICKUP_OUTLETS, outletId));
+}
+
+// ---------------- REVIEWS & PRODUCT RATINGS ----------------
+
+export function subscribeReviews(onData, onError = null) {
+  return onSnapshot(
+    collection(db, COLLECTIONS.REVIEWS),
+    (snap) => {
+      const items = snap.docs
+        .map((d) => ({ id: d.id, ...d.data() }))
+        .sort((a, b) => (b.createdAt?.seconds || 0) - (a.createdAt?.seconds || 0));
+      onData(items);
+    },
+    (err) => {
+      if (onError) onError(err);
+      else onData([]);
+    }
+  );
+}
+
+export async function submitPlatformReview(user, { authorName, authorRole, rating, comment }) {
+  if (!user) throw new Error("Sign in to submit a review.");
+  const r = Math.max(1, Math.min(5, Math.round(Number(rating || 5))));
+  const cleanComment = String(comment || "").trim().slice(0, 600);
+  if (cleanComment.length < 3) throw new Error("Write at least a short review message.");
+  await addDoc(collection(db, COLLECTIONS.REVIEWS), {
+    type: "PLATFORM",
+    authorUid: user.uid,
+    authorName: String(authorName || user.displayName || "AgriConnect Member").trim().slice(0, 100),
+    authorRole: authorRole === "FARMER" ? "FARMER" : "BUYER",
+    rating: r,
+    comment: cleanComment,
+    createdAt: serverTimestamp(),
+  });
+}
+
+export async function submitProductReview(user, { authorName, listingId, listingName, orderId, rating, comment }) {
+  if (!user) throw new Error("Sign in as a buyer to rate this product.");
+  const r = Math.max(1, Math.min(5, Math.round(Number(rating || 5))));
+  const cleanComment = String(comment || "").trim().slice(0, 600);
+  if (cleanComment.length < 3) throw new Error("Write a short comment about this product.");
+  await addDoc(collection(db, COLLECTIONS.REVIEWS), {
+    type: "PRODUCT",
+    authorUid: user.uid,
+    authorName: String(authorName || user.displayName || "Verified Buyer").trim().slice(0, 100),
+    authorRole: "BUYER",
+    rating: r,
+    comment: cleanComment,
+    listingId: String(listingId),
+    listingName: String(listingName || "Produce").trim().slice(0, 100),
+    orderId: String(orderId),
+    createdAt: serverTimestamp(),
+  });
+}
+
+export async function deleteReview(reviewId) {
+  await deleteDoc(doc(db, COLLECTIONS.REVIEWS, reviewId));
+}
+
+export function subscribeFarmerNotifications(farmerUid, onData, onError = null) {
+  if (!farmerUid) return () => {};
+  const q = query(
+    collection(db, COLLECTIONS.NOTIFICATION_OUTBOX),
+    where("recipientUid", "==", farmerUid)
+  );
+  return onSnapshot(
+    q,
+    (snap) => {
+      const items = snap.docs
+        .map((d) => ({ id: d.id, ...d.data() }))
+        .filter((n) => n.channel === "IN_APP")
+        .sort((a, b) => (b.createdAt?.seconds || 0) - (a.createdAt?.seconds || 0));
+      onData(items);
+    },
+    (err) => {
+      if (onError) onError(err);
+      else onData([]);
+    }
+  );
+}
+
+export async function markNotificationRead(notifId) {
+  await updateDoc(doc(db, COLLECTIONS.NOTIFICATION_OUTBOX, notifId), {
+    status: "READ",
+  }).catch(() => {});
+}
+
 
