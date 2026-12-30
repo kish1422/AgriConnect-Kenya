@@ -104,6 +104,29 @@ export function renderBuyerPortal(state) {
         </div>
         <button type="submit" class="btn btn-primary" ${state.busy ? "disabled" : ""}>Save Profile</button>
       </form>
+      <form id="buyer-bank-form" class="card" novalidate>
+        <h3>Company Cheque / Bank Account Details</h3>
+        <p class="muted small">Save your company bank account details for cheque payments.</p>
+        <div class="form-grid">
+          <div class="field">
+            <label for="bb-name">Bank Name</label>
+            <input id="bb-name" name="bankName" class="input" value="${escapeHtml(profile?.companyBankName || "")}" placeholder="e.g. KCB Bank" />
+          </div>
+          <div class="field">
+            <label for="bb-acctname">Account Name</label>
+            <input id="bb-acctname" name="accountName" class="input" value="${escapeHtml(profile?.companyBankAccountName || "")}" />
+          </div>
+          <div class="field">
+            <label for="bb-acctnum">Account Number</label>
+            <input id="bb-acctnum" name="accountNumber" class="input" value="${escapeHtml(profile?.companyBankAccountNumber || "")}" />
+          </div>
+          <div class="field">
+            <label for="bb-branch">Branch</label>
+            <input id="bb-branch" name="branch" class="input" value="${escapeHtml(profile?.companyBankBranch || "")}" />
+          </div>
+        </div>
+        <button type="submit" class="btn btn-outline" ${state.busy ? "disabled" : ""}>Save Company Bank Details</button>
+      </form>
     `;
   } else if (tab === "alerts") {
     body = `
@@ -206,9 +229,12 @@ export function renderBuyerPortal(state) {
                     )
                     .join("")}
                 </div>
-                <div class="row-between" style="border-top: 1px solid var(--line); padding-top: 8px;">
-                  <span class="bold" style="color: var(--forest);">Total: KSh ${formatKsh(o.totalKsh)}</span>
+                <div class="row-between" style="border-top: 1px solid var(--line); padding-top: 8px; flex-wrap: wrap; gap: 6px;">
+                  <span class="bold" style="color: var(--forest);">Total: KSh ${formatKsh(o.totalKsh)} (${escapeHtml(o.paymentStatus || "UNPAID")})</span>
                   <span class="small muted">Balance due: KSh ${formatKsh(balance)}</span>
+                </div>
+                <div class="row-wrap">
+                  <button type="button" class="btn btn-primary btn-sm" data-action="open-buyer-order-detail" data-id="${escapeHtml(o.orderId)}">Details, Invoice &amp; Pay</button>
                 </div>
                 ${
                   history.length
@@ -257,8 +283,54 @@ export function renderFarmerPortal(state) {
   const isApproved = vStatus === "APPROVED";
   const subs = [...state.farmerSubmissions].sort((a, b) => (b.createdAt?.seconds || 0) - (a.createdAt?.seconds || 0));
 
+  const myDirect = (state.farmerCatalogListings || []).filter((p) => p.farmerUid === state.user?.uid);
+  const myAllocs = (state.farmerAllocations || []).sort((a, b) => (b.createdAt?.seconds || 0) - (a.createdAt?.seconds || 0));
+
   let body = "";
-  if (tab === "produce") {
+  if (tab === "orders") {
+    body = `
+      <div class="stack">
+        <div class="card-subtle small">
+          <strong>Tax &amp; Commission Notice:</strong> AgriConnect charges a <strong>5% platform commission</strong> on every completed order. Each farmer is responsible for filing their own tax returns.
+        </div>
+        ${
+          myAllocs.length
+            ? myAllocs
+                .map(
+                  (a) => `
+              <div class="card">
+                <div class="row-between" style="flex-wrap: wrap;">
+                  <p class="bold">Order ${escapeHtml(a.orderId)}</p>
+                  <span class="badge ${statusBadgeClass(a.status)}">${escapeHtml(a.status.replace(/_/g, " "))}</span>
+                </div>
+                ${(a.items || [])
+                  .map((i) => `<p class="small">• ${formatQty(i.quantity)} ${escapeHtml(i.unit)} × <strong>${escapeHtml(i.name)}</strong> — KSh ${formatKsh(i.lineTotalKsh)}</p>`)
+                  .join("")}
+                <p class="small bold" style="color: var(--forest);">
+                  ${a.farmerCoversDelivery ? `Delivery: YOU handle delivery to ${escapeHtml(a.deliveryCounty)} (~${a.distanceKm} km)` : `Delivery: Buyer pays KSh ${formatKsh(a.deliveryFeeKsh)} (${escapeHtml(a.deliveryCounty)}, ~${a.distanceKm} km)`}
+                </p>
+                <p class="small">Gross: <strong>KSh ${formatKsh(a.grossAmountKsh)}</strong> · 5% Fee: <strong>−KSh ${formatKsh(a.commissionAmountKsh)}</strong> · Net Owed: <strong>KSh ${formatKsh(a.netFarmerPayoutKsh)}</strong></p>
+                <p class="muted small">Payout: ${escapeHtml(a.payoutStatus || "UNPAID")}${a.payoutRef ? ` (Ref: ${escapeHtml(a.payoutRef)})` : ""}</p>
+                <div class="row-wrap">
+                  ${
+                    a.status === "PENDING_ACCEPTANCE"
+                      ? `<button type="button" class="btn btn-primary btn-sm" data-action="farmer-accept-alloc" data-id="${escapeHtml(a.id)}">Accept Order</button>
+                         <button type="button" class="btn btn-danger-outline btn-sm" data-action="farmer-refuse-alloc" data-id="${escapeHtml(a.id)}">Refuse</button>`
+                      : a.status === "ACCEPTED" || a.status === "COMPLETED"
+                        ? `<button type="button" class="btn btn-outline btn-sm" data-action="print-farmer-invoice" data-id="${escapeHtml(a.id)}">Download Settlement Invoice</button>`
+                        : a.refusalReason
+                          ? `<p class="small danger-text">Refused: ${escapeHtml(a.refusalReason)}</p>`
+                          : ""
+                  }
+                </div>
+              </div>`
+                )
+                .join("")
+            : `<div class="card"><p class="muted">No buyer orders assigned to your farm yet. Publish your produce with a mandatory photo to start receiving orders!</p></div>`
+        }
+      </div>
+    `;
+  } else if (tab === "produce") {
     if (!isApproved) {
       body = `
         <div class="card">
@@ -273,8 +345,87 @@ export function renderFarmerPortal(state) {
       const todayIso = new Date().toISOString().slice(0, 10);
       const fpDraft = state.farmerProduceDraft || {};
       const fpImg = isValidJpegDataUrl(fpDraft.imageDataUrl) ? fpDraft.imageDataUrl : "";
+      const directDraft = state.farmerDirectDraft || {};
+      const directImg = isValidJpegDataUrl(directDraft.imageDataUrl) ? directDraft.imageDataUrl : "";
       body = `
         <div class="stack">
+          <div class="card row-between" style="flex-wrap: wrap;">
+            <div>
+              <h3>Lessons, Guides &amp; Active Farming Bot</h3>
+              <p class="muted small">Post-harvest care, pricing tips &amp; instant Q&amp;A support.</p>
+            </div>
+            <button type="button" class="btn btn-outline btn-sm" data-action="open-guides">Open Guides &amp; Bot</button>
+          </div>
+
+          <form id="farmer-direct-listing-form" class="card" novalidate>
+            <h3>List Product Directly on Marketplace</h3>
+            <p class="muted small">Shown publicly under <strong>${escapeHtml(profile?.farmName || "Your Farm")} (${escapeHtml(profile?.county || "")})</strong>. Picture upload is <strong>mandatory</strong>.</p>
+            <div class="form-grid">
+              <div class="field">
+                <label for="fd-name">Product Name *</label>
+                <input id="fd-name" name="name" class="input" placeholder="e.g. Dry White Maize" value="${escapeHtml(directDraft.name || "")}" required />
+              </div>
+              <div class="field">
+                <label for="fd-cat">Category</label>
+                <select id="fd-cat" name="category" class="select">${categoryOptionsHtml(directDraft.category || "VEGETABLES")}</select>
+              </div>
+              <div class="field">
+                <label for="fd-grade">Quality Grade</label>
+                <select id="fd-grade" name="grade" class="select">${gradeOptionsHtml(directDraft.grade || "A")}</select>
+              </div>
+              <div class="field">
+                <label for="fd-unit">Unit *</label>
+                <input id="fd-unit" name="unit" class="input" placeholder="kg, 90 kg bag" value="${escapeHtml(directDraft.unit || "90 kg bag")}" required />
+              </div>
+              <div class="field">
+                <label for="fd-qty">Available Quantity *</label>
+                <input id="fd-qty" name="availableQuantity" type="number" step="0.1" min="0.1" class="input" value="${escapeHtml(directDraft.availableQuantity || "")}" required />
+              </div>
+              <div class="field">
+                <label for="fd-price">Selling Price per Unit (KSh) *</label>
+                <input id="fd-price" name="priceKsh" type="number" min="1" class="input" value="${escapeHtml(directDraft.priceKsh || "")}" required />
+              </div>
+            </div>
+            <div class="field">
+              <label for="fd-desc">Short Description</label>
+              <textarea id="fd-desc" name="shortDescription" class="textarea" placeholder="Harvest quality, packaging, freshness notes…">${escapeHtml(directDraft.shortDescription || "")}</textarea>
+            </div>
+            <label class="switch-row small">
+              <span><strong>I cater for delivery</strong> (buyers see Free Delivery; otherwise system charges buyer automatically)</span>
+              <input type="checkbox" name="farmerCoversDelivery" ${directDraft.farmerCoversDelivery ? "checked" : ""} />
+            </label>
+            <div class="image-upload-box">
+              <label for="fd-image-input" class="small bold">Product Photo (MANDATORY) *</label>
+              <input id="fd-image-input" type="file" accept="image/*" class="input" />
+              ${
+                directImg
+                  ? `<div class="image-preview-row">
+                      <img src="${escapeHtml(directImg)}" alt="Direct listing preview" class="image-preview-thumb" />
+                      <button type="button" class="btn btn-outline btn-sm" data-action="clear-direct-photo">Remove Photo</button>
+                    </div>`
+                  : `<p class="small danger-text">Upload a clear daylight photo of your produce to enable publishing.</p>`
+              }
+            </div>
+            <button type="submit" class="btn btn-primary" ${state.busy || !directImg ? "disabled" : ""}>${directImg ? "Publish Product Live" : "Upload Photo First to Publish"}</button>
+          </form>
+
+          ${
+            myDirect.length
+              ? `<h3>My Live Marketplace Listings (${myDirect.length})</h3>
+                 ${myDirect
+                   .map(
+                     (p) => `
+                  <div class="card row-between" style="flex-wrap: wrap;">
+                    <div>
+                      <p class="bold">${escapeHtml(p.name)} (Grade ${escapeHtml(p.grade)})</p>
+                      <p class="small muted">KSh ${formatKsh(p.approvedPriceKsh)} / ${escapeHtml(p.unit)} · ${formatQty(p.availableQuantity)} avail. · ${p.farmerCoversDelivery ? "Free Delivery" : "Buyer Pays Delivery"}</p>
+                    </div>
+                    <span class="badge ${p.verificationStatus === "SUSPENDED" ? "badge-red" : p.verificationStatus === "VERIFIED" ? "badge-green" : "badge-amber"}">${escapeHtml((p.verificationStatus || "PENDING_VERIFICATION").replace(/_/g, " "))}</span>
+                  </div>`
+                   )
+                   .join("")}`
+              : ""
+          }
           <form id="farmer-produce-form" class="card" novalidate>
             <h3>Upload Harvest for Verification</h3>
             <p class="muted small">Our team verifies every upload and sets the approved market price before publishing to the product list.</p>
@@ -418,7 +569,8 @@ export function renderFarmerPortal(state) {
       </div>
       <div class="tabs">
         <button type="button" class="tab-btn ${tab === "profile" ? "is-active" : ""}" data-action="set-farmer-tab" data-tab="profile">Profile</button>
-        <button type="button" class="tab-btn ${tab === "produce" ? "is-active" : ""}" data-action="set-farmer-tab" data-tab="produce">My Produce (${subs.length})</button>
+        <button type="button" class="tab-btn ${tab === "produce" ? "is-active" : ""}" data-action="set-farmer-tab" data-tab="produce">My Produce (${myDirect.length + subs.length})</button>
+        <button type="button" class="tab-btn ${tab === "orders" ? "is-active" : ""}" data-action="set-farmer-tab" data-tab="orders">Orders (${myAllocs.length})</button>
       </div>
       ${body}
     </div>
@@ -503,10 +655,17 @@ export function renderAdminPortal(state) {
                     <span class="badge badge-neutral">${escapeHtml(item.grade)}</span>
                   </div>
                   <p class="small"><strong>KSh ${formatKsh(item.approvedPriceKsh)}</strong> / ${escapeHtml(item.unit)} · ${formatQty(item.availableQuantity)} avail. · ${escapeHtml(categoryLabel(item.category))}</p>
+                  ${item.farmName ? `<p class="small muted">Farm: <strong>${escapeHtml(item.farmName)}</strong> (${escapeHtml(item.farmerCounty || "")}) · ${item.farmerCoversDelivery ? "Farmer covers delivery" : "Buyer pays delivery"}</p>` : ""}
                   <p class="muted small" style="margin-top: 3px;">${escapeHtml(profitLine)}</p>
                 </div>
               </div>
-              <div class="row">
+              <div class="row-wrap" style="gap: 6px;">
+                ${item.verificationStatus !== "VERIFIED" ? `<button type="button" class="btn btn-primary btn-sm" data-action="verify-product" data-id="${escapeHtml(item.id)}" data-name="${escapeHtml(item.name)}">Verify</button>` : ""}
+                ${
+                  item.verificationStatus === "SUSPENDED"
+                    ? `<button type="button" class="btn btn-outline btn-sm" data-action="unsuspend-product" data-id="${escapeHtml(item.id)}" data-name="${escapeHtml(item.name)}">Unsuspend</button>`
+                    : `<button type="button" class="btn btn-danger-outline btn-sm" data-action="suspend-product" data-id="${escapeHtml(item.id)}" data-name="${escapeHtml(item.name)}">Suspend</button>`
+                }
                 <button type="button" class="btn btn-outline btn-sm" data-action="open-product-editor" data-id="${escapeHtml(item.id)}">Edit</button>
                 <button type="button" class="btn btn-danger-outline btn-sm" data-action="delete-product" data-id="${escapeHtml(item.id)}" data-name="${escapeHtml(item.name)}">Delete</button>
               </div>
@@ -528,8 +687,30 @@ export function renderAdminPortal(state) {
   } else if (tab === "farmers") {
     const fFilter = state.adminFarmerFilter || "ALL";
     const list = state.adminFarmers.filter((f) => fFilter === "ALL" || f.verificationStatus === fFilter);
+    const allAccounts = state.adminUserAccounts || [];
+    const accountsCardHtml = allAccounts.length
+      ? `
+        <div class="card stack" style="gap: 8px;">
+          <h3>All Registered Firebase Accounts (${allAccounts.length})</h3>
+          <p class="muted small">Every signed-in user appears here immediately — even before completing their farm/buyer verification profile.</p>
+          ${allAccounts
+            .slice(0, 40)
+            .map(
+              (u) => `
+            <div class="card-subtle row-between" style="flex-wrap: wrap;">
+              <div>
+                <p class="small bold">${escapeHtml(u.displayName || u.email)}</p>
+                <p class="muted small">${escapeHtml(u.email || "")}</p>
+              </div>
+              <span class="badge ${u.role === "FARMER" ? "badge-amber" : "badge-green"}">${escapeHtml(u.role || "UNASSIGNED")}${u.emailVerified ? " · ✓" : ""}</span>
+            </div>`
+            )
+            .join("")}
+        </div>`
+      : "";
     body = `
       <div class="stack">
+        ${accountsCardHtml}
         <div class="row-wrap">
           ${["ALL", "PENDING", "APPROVED", "REJECTED"]
             .map(
@@ -628,8 +809,69 @@ export function renderAdminPortal(state) {
     `;
   } else if (tab === "orders") {
     const orders = [...state.adminOrders].sort((a, b) => (b.createdAt?.seconds || 0) - (a.createdAt?.seconds || 0));
+    const allocs = [...(state.adminAllocations || [])].sort((a, b) => (b.createdAt?.seconds || 0) - (a.createdAt?.seconds || 0));
+    const claims = [...(state.adminClaims || [])].sort((a, b) => (b.createdAt?.seconds || 0) - (a.createdAt?.seconds || 0));
+    const totalOwed = allocs
+      .filter((a) => a.status !== "REFUSED" && a.status !== "BUYER_CANCELLED" && a.payoutStatus !== "PAID")
+      .reduce((s, a) => s + Number(a.netFarmerPayoutKsh || 0), 0);
+
+    const claimsHtml = claims.length
+      ? `<div class="card stack" style="gap: 8px;">
+          <h3>Forwarded M-Pesa &amp; Cheque Claims (${claims.length})</h3>
+          ${claims
+            .map(
+              (cl) => `
+            <div class="card-subtle stack" style="gap: 4px;">
+              <div class="row-between">
+                <span class="small bold">${escapeHtml(cl.orderId)} · ${escapeHtml(cl.channel)}</span>
+                <span class="badge ${cl.status === "CONFIRMED" ? "badge-green" : cl.status === "REJECTED" ? "badge-red" : "badge-amber"}">${escapeHtml(cl.status)}</span>
+              </div>
+              <p class="small">Buyer: ${escapeHtml(cl.buyerName || "")} · KSh ${formatKsh(cl.amountKsh)}</p>
+              ${cl.extractedCode ? `<p class="small bold success-text">Detected M-Pesa Code: ${escapeHtml(cl.extractedCode)}</p>` : ""}
+              ${cl.mpesaMessage ? `<p class="muted small">${escapeHtml(cl.mpesaMessage)}</p>` : ""}
+              ${cl.chequeNumber ? `<p class="small">Cheque #${escapeHtml(cl.chequeNumber)} · ${escapeHtml(cl.bankName || "")} (${escapeHtml(cl.bankAccountNumber || "")})</p>` : ""}
+              ${
+                cl.status === "PENDING_REVIEW"
+                  ? `<div class="row-wrap">
+                      <button type="button" class="btn btn-primary btn-sm" data-action="confirm-claim" data-id="${escapeHtml(cl.id)}">Confirm Paid</button>
+                      <button type="button" class="btn btn-danger-outline btn-sm" data-action="reject-claim" data-id="${escapeHtml(cl.id)}">Reject</button>
+                    </div>`
+                  : ""
+              }
+            </div>`
+            )
+            .join("")}
+        </div>`
+      : "";
+
+    const allocsHtml = allocs.length
+      ? `<div class="card stack" style="gap: 8px;">
+          <h3>Farmer Allocations &amp; 5% Payouts — Owed: KSh ${formatKsh(totalOwed)}</h3>
+          <p class="muted small">Tax notice: Each farmer files their own returns; AgriConnect files company returns separately.</p>
+          ${allocs
+            .map(
+              (a) => `
+            <div class="card-subtle row-between" style="flex-wrap: wrap;">
+              <div>
+                <p class="small bold">${escapeHtml(a.orderId)} · ${escapeHtml(a.farmName)}</p>
+                <p class="small">Gross KSh ${formatKsh(a.grossAmountKsh)} · 5% Fee KSh ${formatKsh(a.commissionAmountKsh)} · Net Owed <strong>KSh ${formatKsh(a.netFarmerPayoutKsh)}</strong></p>
+                <p class="muted small">Status: ${escapeHtml(a.status)} · Payout: ${escapeHtml(a.payoutStatus || "UNPAID")}${a.payoutRef ? ` (Ref: ${escapeHtml(a.payoutRef)})` : ""}</p>
+              </div>
+              ${
+                (a.status === "ACCEPTED" || a.status === "COMPLETED") && a.payoutStatus !== "PAID"
+                  ? `<button type="button" class="btn btn-gold btn-sm" data-action="mark-alloc-paid" data-id="${escapeHtml(a.id)}">Mark Paid</button>`
+                  : `<span class="badge ${a.payoutStatus === "PAID" ? "badge-green" : "badge-neutral"}">${escapeHtml(a.payoutStatus || a.status)}</span>`
+              }
+            </div>`
+            )
+            .join("")}
+        </div>`
+      : "";
+
     body = `
       <div class="stack">
+        ${claimsHtml}
+        ${allocsHtml}
         ${
           orders.length
             ? orders
@@ -640,9 +882,14 @@ export function renderAdminPortal(state) {
                     <div>
                       <p class="bold">${escapeHtml(o.orderId)} — ${escapeHtml(o.buyerName || "")}</p>
                       <p class="muted small">${escapeHtml(o.deliveryCounty || "")} · ${escapeHtml(o.deliveryPhoneE164 || "")} · ${escapeHtml(o.deliveryAddress || "")}</p>
-                      <p class="small bold" style="color: var(--forest);">KSh ${formatKsh(o.totalKsh)} · ${(o.items || []).length} item(s)</p>
+                      <p class="small bold" style="color: var(--forest);">KSh ${formatKsh(o.totalKsh)} (Delivery: KSh ${formatKsh(o.deliveryFeeKsh || 0)}) · ${(o.items || []).length} item(s) · <strong>${escapeHtml(o.paymentStatus || "UNPAID")}</strong></p>
                     </div>
-                    <span class="badge ${statusBadgeClass(o.status)}">${escapeHtml(orderStatusLabel(o.status))}</span>
+                    <div class="row-wrap" style="gap: 6px;">
+                      <span class="badge ${statusBadgeClass(o.status)}">${escapeHtml(orderStatusLabel(o.status))}</span>
+                      <button type="button" class="btn btn-outline btn-sm" data-action="relabel-order" data-id="${escapeHtml(o.id)}" data-paid="${o.paymentStatus === "PAID" ? "false" : "true"}">
+                        ${o.paymentStatus === "PAID" ? "Mark Unpaid" : "Mark Paid"}
+                      </button>
+                    </div>
                   </div>
                   <form class="row-wrap" data-action="update-order-form" data-id="${escapeHtml(o.id)}" novalidate>
                     <select name="status" class="select" style="flex: 1; min-width: 170px;">

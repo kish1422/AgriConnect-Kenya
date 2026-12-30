@@ -56,4 +56,13 @@ object FirestoreCollections {
 
     // Non-secret integration metadata & vault endpoint (Super Admin ONLY; zero plaintext secrets stored here!)
     const val INTEGRATION_CONFIGS = "integration_configs"
+
+    // Per-farmer order allocations (5% commission, accept/refuse, settlement invoice)
+    const val FARMER_ORDER_ALLOCATIONS = "farmer_order_allocations"
+
+    // Forwarded M-Pesa confirmation messages & company cheque payment claims
+    const val PAYMENT_CLAIMS = "payment_claims"
+
+    // Email-first + toggleable SMS notification outbox
+    const val NOTIFICATION_OUTBOX = "notification_outbox"
 }

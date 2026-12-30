@@ -27,11 +27,16 @@ import {
   subscribeCollection,
   toggleFavoriteItem,
   saveBuyerProfile,
+  saveBuyerCompanyBankDetails,
   placeOrderAtomic,
   fileBuyerComplaint,
   markBuyerNotificationsRead,
   saveFarmerProfile,
   submitFarmerProduce,
+  publishFarmerProduct,
+  respondToAllocation,
+  cancelRefusedAllocation,
+  submitPaymentClaim,
   reviewFarmer,
   toggleBuyerPayAfterDelivery,
   acceptSubmission,
@@ -39,12 +44,17 @@ import {
   recordFarmerPayout,
   upsertManagedProduct,
   deleteManagedProduct,
+  setProductVerificationStatus,
+  markAllocationPayoutPaid,
+  reviewPaymentClaim,
+  relabelOrderPaymentStatus,
   updateOrderStatus,
   resolveDispute,
   upsertStaffMember,
   toggleStaffActive,
   updateSupportTicket,
   setLiveMode,
+  setSmsNotificationsEnabled,
   saveVaultEndpointUrl,
   saveIntegrationConfigAndPushSecrets,
 } from "./data.js";
@@ -65,6 +75,14 @@ import {
   renderProductEditorModalHtml,
   buildPricingPreviewInnerHtml,
 } from "./views-portals.js";
+import {
+  answerFarmingQuestion,
+  parseOrderBotInput,
+  renderOrderBotModalHtml,
+  renderGuidesViewHtml,
+  renderBuyerOrderDetailModalHtml,
+  openPrintableDocument,
+} from "./views-hub-bot.js";
 
 const CART_STORAGE_KEY = "agriconnect_cart_v1";
 const PRODUCT_DRAFT_KEY = "agriconnect_product_draft_v1";
@@ -120,14 +138,20 @@ const state = {
   buyerOrders: [],
   buyerNotifications: [],
   buyerComplaints: [],
+  buyerAllocations: [],
+  buyerClaims: [],
   farmerProfile: null,
   farmerSubmissions: [],
+  farmerCatalogListings: [],
+  farmerAllocations: [],
   adminCatalog: [],
   adminBatches: [],
   adminFarmers: [],
   adminBuyers: [],
   adminSubmissions: [],
   adminOrders: [],
+  adminAllocations: [],
+  adminClaims: [],
   adminComplaints: [],
   adminReceipts: [],
   adminStaff: [],
@@ -139,6 +163,10 @@ const state = {
   lastSyncMillis: 0,
   productDraft: loadProductDraft(),
   farmerProduceDraft: null,
+  farmerDirectDraft: null,
+  checkoutCounty: "",
+  orderBot: { messages: [], matched: [], county: "Nairobi", quote: null },
+  guidesBot: { messages: [] },
   favorites: new Set(),
   publicCatalog: [],
   catalogLoadedFromServer: false,
@@ -235,12 +263,13 @@ function refreshAdminSubscriptions() {
   state.adminBuyers = [];
   state.adminSubmissions = [];
   state.adminOrders = [];
+  state.adminAllocations = [];
+  state.adminClaims = [];
   state.adminComplaints = [];
   state.adminReceipts = [];
   state.adminStaff = [];
   state.adminUserAccounts = [];
   state.adminTickets = [];
-  state.platformConfig = null;
   state.integrationConfigs = {};
   state.syncErrors = {};
 
@@ -332,6 +361,32 @@ function refreshAdminSubscriptions() {
         null,
         null,
         (err) => markSyncError("orders", err)
+      )
+    );
+  }
+  if (isCeo || duties.has("ORDERS_AND_DISPATCH") || duties.has("PAYMENTS_AND_BILLING") || duties.has("ANALYTICS_AND_REPORTS")) {
+    adminUnsubs.push(
+      subscribeCollection(
+        COLLECTIONS.FARMER_ORDER_ALLOCATIONS,
+        (items) => {
+          state.adminAllocations = items;
+          markSyncOk("allocations");
+          if (state.route === "portal") scheduleBackgroundRender();
+        },
+        null,
+        null,
+        (err) => markSyncError("allocations", err)
+      ),
+      subscribeCollection(
+        COLLECTIONS.PAYMENT_CLAIMS,
+        (items) => {
+          state.adminClaims = items;
+          markSyncOk("claims");
+          if (state.route === "portal") scheduleBackgroundRender();
+        },
+        null,
+        null,
+        (err) => markSyncError("claims", err)
       )
     );
   }
@@ -450,9 +505,12 @@ function attachUserSubscriptions(user) {
   state.buyerOrders = [];
   state.buyerNotifications = [];
   state.buyerComplaints = [];
+  state.buyerAllocations = [];
+  state.buyerClaims = [];
   state.farmerProfile = null;
   state.farmerSubmissions = [];
-  state.platformConfig = null;
+  state.farmerCatalogListings = [];
+  state.farmerAllocations = [];
   state.integrationConfigs = {};
   state.favorites = new Set();
 
@@ -501,7 +559,23 @@ function attachUserSubscriptions(user) {
     subscribeCollection(COLLECTIONS.FARMER_SUBMISSIONS, (items) => {
       state.farmerSubmissions = items;
       if (state.route === "portal") scheduleBackgroundRender();
-    }, "farmerUid", user.uid)
+    }, "farmerUid", user.uid),
+    subscribeCollection(COLLECTIONS.PUBLIC_CATALOG, (items) => {
+      state.farmerCatalogListings = items;
+      if (state.route === "portal") scheduleBackgroundRender();
+    }, "farmerUid", user.uid),
+    subscribeCollection(COLLECTIONS.FARMER_ORDER_ALLOCATIONS, (items) => {
+      state.farmerAllocations = items;
+      if (state.route === "portal") scheduleBackgroundRender();
+    }, "farmerUid", user.uid),
+    subscribeCollection(COLLECTIONS.FARMER_ORDER_ALLOCATIONS, (items) => {
+      state.buyerAllocations = items;
+      if (state.route === "portal" || state.modal?.type === "buyer-order-detail") scheduleBackgroundRender();
+    }, "buyerUid", user.uid),
+    subscribeCollection(COLLECTIONS.PAYMENT_CLAIMS, (items) => {
+      state.buyerClaims = items;
+      if (state.route === "portal" || state.modal?.type === "buyer-order-detail") scheduleBackgroundRender();
+    }, "buyerUid", user.uid)
   );
 
   refreshAdminSubscriptions();
@@ -667,7 +741,9 @@ function render() {
   const searchFocused = activeEl?.id === "catalog-search";
   const searchPos = searchFocused ? activeEl.selectionStart : null;
 
-  if (state.route === "portal" && state.user) {
+  if (state.route === "guides") {
+    main.innerHTML = renderGuidesViewHtml(state);
+  } else if (state.route === "portal" && state.user) {
     if (isPasswordUserUnverified(state.user)) {
       main.innerHTML = renderVerifyEmailView(state.user);
     } else if (state.adminAccess) {
@@ -707,6 +783,11 @@ function render() {
     modalRoot.innerHTML = renderCartModalHtml(state);
   } else if (state.modal.type === "auth") {
     modalRoot.innerHTML = renderAuthModalHtml(state);
+  } else if (state.modal.type === "order-bot") {
+    modalRoot.innerHTML = renderOrderBotModalHtml(state);
+  } else if (state.modal.type === "buyer-order-detail") {
+    const ord = state.buyerOrders.find((o) => o.orderId === state.modal.orderId || o.id === state.modal.orderId);
+    modalRoot.innerHTML = ord ? renderBuyerOrderDetailModalHtml(ord, state) : "";
   } else if (state.modal.type === "product-editor") {
     const existing = state.modal.id ? state.adminCatalog.find((p) => p.id === state.modal.id) : null;
     const costSheet = existing ? state.adminBatches.find((b) => b.id === existing.id) : null;
@@ -783,6 +864,21 @@ function readFarmerProduceFormValues(form) {
     county: String(fd.get("county") || "Kiambu"),
     harvestDateIso: String(fd.get("harvestDateIso") || ""),
     imageDataUrl: state.farmerProduceDraft?.imageDataUrl || "",
+  };
+}
+
+function readFarmerDirectFormValues(form) {
+  const fd = new FormData(form);
+  return {
+    name: String(fd.get("name") || ""),
+    category: String(fd.get("category") || "VEGETABLES"),
+    grade: String(fd.get("grade") || "A"),
+    unit: String(fd.get("unit") || "90 kg bag"),
+    availableQuantity: String(fd.get("availableQuantity") || ""),
+    priceKsh: String(fd.get("priceKsh") || ""),
+    shortDescription: String(fd.get("shortDescription") || ""),
+    farmerCoversDelivery: Boolean(form.querySelector('input[name="farmerCoversDelivery"]')?.checked),
+    imageDataUrl: state.farmerDirectDraft?.imageDataUrl || "",
   };
 }
 
@@ -903,6 +999,133 @@ document.addEventListener("click", async (e) => {
     addToCart(findProductById(el.dataset.id), 1);
     return;
   }
+  if (action === "order-now") {
+    const prod = findProductById(el.dataset.id);
+    if (prod) {
+      addToCart(prod, 1);
+      state.checkoutCounty = state.checkoutCounty || state.buyerProfile?.county || "Nairobi";
+      state.modal = { type: "cart" };
+      render();
+    }
+    return;
+  }
+  if (action === "open-order-bot") {
+    state.orderBot = state.orderBot || { messages: [], matched: [], county: state.buyerProfile?.county || "Nairobi", quote: null };
+    state.modal = { type: "order-bot" };
+    render();
+    return;
+  }
+  if (action === "bot-send-to-cart") {
+    const matched = state.orderBot?.matched || [];
+    if (!matched.length) return;
+    for (const m of matched) {
+      addToCart(m.listing, m.quantity);
+    }
+    state.checkoutCounty = state.orderBot?.county || state.buyerProfile?.county || "Nairobi";
+    state.modal = { type: "cart" };
+    render();
+    return;
+  }
+  if (action === "open-guides") {
+    state.modal = null;
+    state.route = "guides";
+    window.scrollTo({ top: 0, behavior: "smooth" });
+    render();
+    return;
+  }
+  if (action === "open-buyer-order-detail") {
+    state.modal = { type: "buyer-order-detail", orderId: el.dataset.id };
+    render();
+    return;
+  }
+  if (action === "cancel-refused-alloc") {
+    const alloc = state.buyerAllocations.find((a) => a.id === el.dataset.id);
+    if (!alloc) return;
+    await runWithBusy(async () => {
+      await cancelRefusedAllocation(alloc);
+      showSuccess("Refused item removed. You can choose an alternative on the marketplace.");
+    });
+    return;
+  }
+  if (action === "print-order-invoice") {
+    const ord = state.buyerOrders.find((o) => o.orderId === el.dataset.id || o.id === el.dataset.id);
+    if (!ord) return;
+    const allocs = state.buyerAllocations.filter((a) => a.orderId === ord.orderId && a.status !== "BUYER_CANCELLED");
+    if (allocs.length && !allocs.every((a) => a.status === "ACCEPTED" || a.status === "COMPLETED")) {
+      showError("Invoice unlocks once all farmers accept this order.");
+      return;
+    }
+    openPrintableDocument({
+      title: `Order Invoice — ${ord.orderId}`,
+      subtitle: `AgriConnect Kenya · Buyer: ${ord.buyerName} · Destination: ${ord.deliveryCounty}`,
+      lines: [
+        ...(ord.items || []).map((it) => [`${it.quantity} ${it.unit} × ${it.name} (${it.farmName || "Hub"})`, `KSh ${formatKsh(it.lineTotalKsh)}`]),
+        ["Items Subtotal", `KSh ${formatKsh(ord.itemsSubtotalKsh ?? ord.totalKsh)}`],
+        ["Automated Delivery Fee", `KSh ${formatKsh(ord.deliveryFeeKsh || 0)}`],
+        ["Grand Total", `KSh ${formatKsh(ord.totalKsh)}`],
+        ["Payment Status", String(ord.paymentStatus || "UNPAID")],
+      ],
+      footerNote: "NOT AN eTIMS TAX INVOICE. Issued automatically after all farmers accepted.",
+    });
+    return;
+  }
+  if (action === "print-order-receipt") {
+    const ord = state.buyerOrders.find((o) => o.orderId === el.dataset.id || o.id === el.dataset.id);
+    if (!ord) return;
+    openPrintableDocument({
+      title: `Payment Receipt — ${ord.orderId}`,
+      subtitle: `AgriConnect Kenya · Buyer: ${ord.buyerName}`,
+      lines: [
+        ["Order ID", ord.orderId],
+        ["Order Total", `KSh ${formatKsh(ord.totalKsh)}`],
+        ["Amount Paid", `KSh ${formatKsh(ord.paidAmountKsh || ord.totalKsh)}`],
+        ["Payment Reference", String(ord.paymentReference || "Verified")],
+        ["Status", String(ord.paymentStatus || "PAID")],
+      ],
+      footerNote: "Payment receipt tied to order. Retain for accounting and tax return records.",
+    });
+    return;
+  }
+  if (action === "farmer-accept-alloc") {
+    const alloc = state.farmerAllocations.find((a) => a.id === el.dataset.id);
+    if (!alloc) return;
+    await runWithBusy(async () => {
+      await respondToAllocation(alloc, true);
+      showSuccess("Order accepted! Your settlement invoice is now ready to download.");
+    });
+    return;
+  }
+  if (action === "farmer-refuse-alloc") {
+    const alloc = state.farmerAllocations.find((a) => a.id === el.dataset.id);
+    if (!alloc) return;
+    state.modal = {
+      type: "reason-prompt",
+      title: `Refuse Order ${alloc.orderId}`,
+      kind: "refuse-alloc",
+      targetId: alloc.id,
+      placeholder: "Tell the buyer why (e.g. out of stock or harvest delayed)…",
+    };
+    render();
+    return;
+  }
+  if (action === "print-farmer-invoice") {
+    const alloc = state.farmerAllocations.find((a) => a.id === el.dataset.id);
+    if (!alloc) return;
+    openPrintableDocument({
+      title: `Farmer Settlement Invoice — ${alloc.orderId}`,
+      subtitle: `AgriConnect Kenya · Farm: ${alloc.farmName} (${alloc.originCounty}) → ${alloc.deliveryCounty}`,
+      lines: [
+        ...(alloc.items || []).map((it) => [`${it.quantity} ${it.unit} × ${it.name}`, `KSh ${formatKsh(it.lineTotalKsh)}`]),
+        ["Gross Produce Value", `KSh ${formatKsh(alloc.grossAmountKsh)}`],
+        ["Delivery Responsibility", alloc.farmerCoversDelivery ? "Farmer covers delivery" : "Buyer pays delivery"],
+        [`Platform Commission (${alloc.commissionRatePercent || 5}%)`, `- KSh ${formatKsh(alloc.commissionAmountKsh)}`],
+        ["Net Payable to Farmer", `KSh ${formatKsh(alloc.netFarmerPayoutKsh)}`],
+        ["Payout Status", String(alloc.payoutStatus || "UNPAID")],
+      ],
+      footerNote: "Privacy notice: Buyer phone, email, and address are withheld. Keep this invoice for filing your own tax returns.",
+    });
+    return;
+  }
   if (action === "toggle-fav") {
     e.stopPropagation();
     if (!state.user) {
@@ -1007,9 +1230,15 @@ document.addEventListener("click", async (e) => {
     state.buyerOrders = [];
     state.buyerNotifications = [];
     state.buyerComplaints = [];
+    state.buyerAllocations = [];
+    state.buyerClaims = [];
     state.farmerProfile = null;
     state.farmerSubmissions = [];
-    state.platformConfig = null;
+    state.farmerCatalogListings = [];
+    state.farmerAllocations = [];
+    state.adminAllocations = [];
+    state.adminClaims = [];
+    state.farmerDirectDraft = null;
     state.integrationConfigs = {};
     state.favorites = new Set();
     state.route = "home";
@@ -1119,6 +1348,86 @@ document.addEventListener("click", async (e) => {
     });
     return;
   }
+  if (action === "toggle-sms-mode") {
+    if (!state.adminAccess?.isSuperAdmin) return;
+    const nextSms = el.dataset.next === "true";
+    await runWithBusy(async () => {
+      await setSmsNotificationsEnabled(state.user, nextSms);
+      showSuccess(nextSms ? "SMS order notifications enabled." : "SMS disabled (Email-first mode active).");
+    });
+    return;
+  }
+  if (action === "verify-product") {
+    const id = el.dataset.id;
+    await runWithBusy(async () => {
+      await setProductVerificationStatus(id, "VERIFIED", true);
+      showSuccess(`${el.dataset.name || "Product"} verified and live.`);
+    });
+    return;
+  }
+  if (action === "suspend-product") {
+    const id = el.dataset.id;
+    await runWithBusy(async () => {
+      await setProductVerificationStatus(id, "SUSPENDED", false);
+      showSuccess(`${el.dataset.name || "Product"} suspended from marketplace.`);
+    });
+    return;
+  }
+  if (action === "unsuspend-product") {
+    const id = el.dataset.id;
+    await runWithBusy(async () => {
+      await setProductVerificationStatus(id, "VERIFIED", true);
+      showSuccess(`${el.dataset.name || "Product"} unsuspended and live.`);
+    });
+    return;
+  }
+  if (action === "confirm-claim") {
+    const claim = state.adminClaims.find((c) => c.id === el.dataset.id);
+    if (!claim) return;
+    await runWithBusy(async () => {
+      await reviewPaymentClaim(state.user.uid, claim, true, "Confirmed by finance team");
+      showSuccess("Payment claim confirmed & order marked PAID.");
+    });
+    return;
+  }
+  if (action === "reject-claim") {
+    const claim = state.adminClaims.find((c) => c.id === el.dataset.id);
+    if (!claim) return;
+    state.modal = {
+      type: "reason-prompt",
+      title: "Reject Payment Claim",
+      kind: "reject-claim",
+      targetId: claim.id,
+      placeholder: "State why this payment claim could not be verified…",
+    };
+    render();
+    return;
+  }
+  if (action === "mark-alloc-paid") {
+    const alloc = state.adminAllocations.find((a) => a.id === el.dataset.id);
+    if (!alloc) return;
+    const ref = window.prompt(`Enter payout reference (e.g. M-Pesa code) for ${alloc.farmName} (KSh ${formatKsh(alloc.netFarmerPayoutKsh)}):`);
+    if (!ref || !ref.trim()) return;
+    await runWithBusy(async () => {
+      await markAllocationPayoutPaid(alloc, ref.trim());
+      showSuccess(`Payout marked PAID for ${alloc.farmName}.`);
+    });
+    return;
+  }
+  if (action === "relabel-order") {
+    const ord = state.adminOrders.find((o) => o.id === el.dataset.id);
+    if (!ord) return;
+    const markPaid = el.dataset.paid === "true";
+    const note = window.prompt(
+      markPaid ? `Optional note / reference for marking ${ord.orderId} PAID:` : `Reason for relabeling ${ord.orderId} UNPAID:`
+    );
+    if (note === null) return;
+    await runWithBusy(async () => {
+      await relabelOrderPaymentStatus(ord, markPaid, note.trim() || null, note.trim() || undefined);
+      showSuccess(`Order ${ord.orderId} marked ${markPaid ? "PAID" : "UNPAID"}.`);
+    });
+    return;
+  }
   if (action === "open-product-editor") {
     const nextId = el.dataset.id || "";
     if (!state.productDraft || String(state.productDraft.existingListingId || "") !== nextId) {
@@ -1157,6 +1466,18 @@ document.addEventListener("click", async (e) => {
       state.farmerProduceDraft = vals;
     } else if (state.farmerProduceDraft) {
       state.farmerProduceDraft.imageDataUrl = "";
+    }
+    render();
+    return;
+  }
+  if (action === "clear-direct-photo") {
+    const form = document.getElementById("farmer-direct-listing-form");
+    if (form) {
+      const vals = readFarmerDirectFormValues(form);
+      vals.imageDataUrl = "";
+      state.farmerDirectDraft = vals;
+    } else if (state.farmerDirectDraft) {
+      state.farmerDirectDraft.imageDataUrl = "";
     }
     render();
     return;
@@ -1268,6 +1589,19 @@ document.addEventListener("input", (e) => {
     const form = e.target.closest("#farmer-produce-form");
     state.farmerProduceDraft = readFarmerProduceFormValues(form);
   }
+  if (e.target.closest("#farmer-direct-listing-form")) {
+    const form = e.target.closest("#farmer-direct-listing-form");
+    state.farmerDirectDraft = readFarmerDirectFormValues(form);
+  }
+  if (e.target.dataset?.action === "cart-qty-input") {
+    const id = e.target.dataset.id;
+    const raw = Number(e.target.value);
+    const line = state.cart.find((x) => x.listing.id === id);
+    if (line && Number.isFinite(raw) && raw >= 1) {
+      line.quantity = Math.max(1, Math.min(Math.floor(Number(line.listing.availableQuantity || 999)), raw));
+      saveCart(state.cart);
+    }
+  }
 });
 
 document.addEventListener("change", async (e) => {
@@ -1309,6 +1643,23 @@ document.addEventListener("change", async (e) => {
     }
     return;
   }
+  if (e.target.id === "fd-image-input") {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    const form = document.getElementById("farmer-direct-listing-form");
+    if (form) state.farmerDirectDraft = readFarmerDirectFormValues(form);
+    try {
+      const dataUrl = await compressImageFileToDataUrl(file);
+      if (isValidJpegDataUrl(dataUrl)) {
+        state.farmerDirectDraft = { ...(state.farmerDirectDraft || {}), imageDataUrl: dataUrl };
+        showSuccess("Product photo attached.");
+        render();
+      }
+    } catch (err) {
+      showError(err?.message || "Could not process that image.");
+    }
+    return;
+  }
   if (e.target.closest("#product-editor-form") && e.target.type !== "file") {
     const form = e.target.closest("#product-editor-form");
     state.productDraft = readProductEditorFormValues(form);
@@ -1317,6 +1668,28 @@ document.addEventListener("change", async (e) => {
   if (e.target.closest("#farmer-produce-form") && e.target.type !== "file") {
     const form = e.target.closest("#farmer-produce-form");
     state.farmerProduceDraft = readFarmerProduceFormValues(form);
+  }
+  if (e.target.closest("#farmer-direct-listing-form") && e.target.type !== "file") {
+    const form = e.target.closest("#farmer-direct-listing-form");
+    state.farmerDirectDraft = readFarmerDirectFormValues(form);
+  }
+  if (e.target.dataset?.action === "cart-qty-input") {
+    const id = e.target.dataset.id;
+    const raw = Number(e.target.value);
+    const line = state.cart.find((x) => x.listing.id === id);
+    if (line) {
+      line.quantity = Number.isFinite(raw) && raw >= 1
+        ? Math.max(1, Math.min(Math.floor(Number(line.listing.availableQuantity || 999)), raw))
+        : 1;
+      saveCart(state.cart);
+      render();
+    }
+    return;
+  }
+  if (e.target.dataset?.action === "checkout-county-change") {
+    state.checkoutCounty = e.target.value;
+    render();
+    return;
   }
   if (e.target.id === "catalog-sort") {
     state.filters.sort = e.target.value;
@@ -1349,8 +1722,14 @@ document.addEventListener("submit", async (e) => {
   if (form.id === "product-add-form") {
     const product = findProductById(form.dataset.productId);
     const qty = Number(new FormData(form).get("quantity") || 1);
+    const isOrderNow = e.submitter?.value === "order_now";
     addToCart(product, qty);
-    state.modal = null;
+    if (isOrderNow) {
+      state.checkoutCounty = state.checkoutCounty || state.buyerProfile?.county || "Nairobi";
+      state.modal = { type: "cart" };
+    } else {
+      state.modal = null;
+    }
     render();
     return;
   }
@@ -1391,6 +1770,15 @@ document.addEventListener("submit", async (e) => {
 
   if (form.id === "checkout-form") {
     const fd = new FormData(form);
+    const chequeAcct = String(fd.get("chequeAccountNumber") || "").trim();
+    const chequeBankDetails = chequeAcct
+      ? {
+          bankName: fd.get("chequeBankName"),
+          accountName: fd.get("chequeAccountName"),
+          accountNumber: chequeAcct,
+          branch: fd.get("chequeBranch"),
+        }
+      : null;
     await runWithBusy(async () => {
       const orderId = await placeOrderAtomic({
         user: state.user,
@@ -1403,13 +1791,15 @@ document.addEventListener("submit", async (e) => {
         deliveryNotes: fd.get("deliveryNotes"),
         paymentPlan: fd.get("paymentPlan"),
         paymentChannel: fd.get("paymentChannel"),
+        chequeBankDetails,
+        smsNotificationsEnabled: Boolean(state.platformConfig?.smsNotificationsEnabled),
       });
       state.cart = [];
       saveCart(state.cart);
       state.modal = null;
       state.buyerTab = "orders";
       state.route = "portal";
-      showSuccess(`Order ${orderId} placed! Track it in your Orders tab.`);
+      showSuccess(`Order ${orderId} placed! Farmers have been notified by email${state.platformConfig?.smsNotificationsEnabled ? " & SMS" : ""}.`);
     });
     return;
   }
@@ -1425,6 +1815,89 @@ document.addEventListener("submit", async (e) => {
         county: fd.get("county"),
       });
       showSuccess("Buyer profile saved.");
+    });
+    return;
+  }
+
+  if (form.id === "buyer-bank-form") {
+    const fd = new FormData(form);
+    await runWithBusy(async () => {
+      await saveBuyerCompanyBankDetails(state.user, {
+        bankName: fd.get("bankName"),
+        accountName: fd.get("accountName"),
+        accountNumber: fd.get("accountNumber"),
+        branch: fd.get("branch"),
+      });
+      showSuccess("Company bank details saved.");
+    });
+    return;
+  }
+
+  if (form.id === "order-bot-form") {
+    const msg = String(new FormData(form).get("message") || "").trim();
+    if (!msg) return;
+    const prev = state.orderBot?.messages || [];
+    const parsed = parseOrderBotInput(msg, state.publicCatalog, state.orderBot?.county || state.buyerProfile?.county || "Nairobi");
+    state.orderBot = {
+      messages: [...prev, { role: "user", text: msg }, { role: "bot", text: parsed.reply }],
+      matched: parsed.matched || [],
+      county: parsed.county || "Nairobi",
+      quote: parsed.quote || null,
+    };
+    render();
+    return;
+  }
+
+  if (form.id === "guides-bot-form") {
+    const q = String(new FormData(form).get("question") || "").trim();
+    if (!q) return;
+    const prev = state.guidesBot?.messages || [];
+    state.guidesBot = {
+      messages: [...prev, { role: "user", text: q }, { role: "bot", text: answerFarmingQuestion(q) }],
+    };
+    render();
+    return;
+  }
+
+  if (form.id === "mpesa-claim-form") {
+    const fd = new FormData(form);
+    const mpesaMessage = String(fd.get("mpesaMessage") || "").trim();
+    if (mpesaMessage.length < 8) {
+      showError("Paste the full M-Pesa confirmation message.");
+      return;
+    }
+    await runWithBusy(async () => {
+      const code = await submitPaymentClaim(state.user, {
+        orderId: form.dataset.orderId,
+        buyerName: state.buyerProfile?.fullName || state.user?.displayName,
+        channel: "MPESA_FORWARDED_SMS",
+        amountKsh: Number(form.dataset.amount || 0),
+        mpesaMessage,
+      });
+      showSuccess(code ? `M-Pesa message logged (${code}) for verification.` : "M-Pesa message logged for team tracking.");
+    });
+    return;
+  }
+
+  if (form.id === "cheque-claim-form") {
+    const fd = new FormData(form);
+    const chequeNumber = String(fd.get("chequeNumber") || "").trim();
+    if (!chequeNumber) {
+      showError("Enter the cheque number.");
+      return;
+    }
+    await runWithBusy(async () => {
+      await submitPaymentClaim(state.user, {
+        orderId: form.dataset.orderId,
+        buyerName: state.buyerProfile?.fullName || state.user?.displayName,
+        channel: "COMPANY_CHEQUE",
+        amountKsh: Number(form.dataset.amount || 0),
+        chequeNumber,
+        bankName: fd.get("bankName"),
+        bankAccountNumber: fd.get("bankAccountNumber"),
+        bankBranch: fd.get("bankBranch"),
+      });
+      showSuccess("Company cheque details submitted for verification.");
     });
     return;
   }
@@ -1496,6 +1969,17 @@ document.addEventListener("submit", async (e) => {
     return;
   }
 
+  if (form.id === "farmer-direct-listing-form") {
+    const draft = readFarmerDirectFormValues(form);
+    state.farmerDirectDraft = draft;
+    await runWithBusy(async () => {
+      await publishFarmerProduct(state.user, state.farmerProfile, draft);
+      state.farmerDirectDraft = null;
+      showSuccess("Product published live to the marketplace!");
+    });
+    return;
+  }
+
   if (form.id === "reason-prompt-form" && state.modal?.type === "reason-prompt") {
     const reason = String(new FormData(form).get("reason") || "");
     const { kind, targetId } = state.modal;
@@ -1503,6 +1987,14 @@ document.addEventListener("submit", async (e) => {
       if (kind === "farmer") {
         await reviewFarmer(state.user.uid, targetId, "REJECTED", reason);
         showSuccess("Farmer application rejected.");
+      } else if (kind === "refuse-alloc") {
+        const alloc = state.farmerAllocations.find((a) => a.id === targetId);
+        if (alloc) await respondToAllocation(alloc, false, reason);
+        showSuccess("Order declined. Buyer has been notified to choose another option.");
+      } else if (kind === "reject-claim") {
+        const claim = state.adminClaims.find((c) => c.id === targetId);
+        if (claim) await reviewPaymentClaim(state.user.uid, claim, false, reason);
+        showSuccess("Payment claim rejected.");
       } else {
         await rejectSubmission(state.user.uid, targetId, reason);
         showSuccess("Harvest submission rejected.");
@@ -1674,7 +2166,12 @@ subscribePublicCatalog((items, err) => {
 
 subscribePaymentConfig((cfg) => {
   state.paymentConfig = cfg;
-  if (state.modal?.type === "cart") scheduleBackgroundRender();
+  if (state.modal?.type === "cart" || state.modal?.type === "buyer-order-detail") scheduleBackgroundRender();
+});
+
+subscribeDoc(COLLECTIONS.PLATFORM_CONFIG, "global", (cfg) => {
+  state.platformConfig = cfg;
+  if (state.route === "portal" || state.modal?.type === "cart") scheduleBackgroundRender();
 });
 
 getRedirectResult(auth)

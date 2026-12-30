@@ -30,6 +30,7 @@ sealed interface HomeSheet {
     data class ProductDetail(val listing: PublicProductListing) : HomeSheet
     data object BecomeFarmer : HomeSheet
     data object PrivacyModel : HomeSheet
+    data object OrderBot : HomeSheet
 }
 
 sealed interface MarketplaceUiState {
@@ -57,6 +58,12 @@ data class HomeUiState(
     val cartItems: List<CartItem> = emptyList(),
     val paymentConfig: CompanyPaymentConfigDoc = CompanyPaymentConfigDoc(),
     val allowPayAfterDelivery: Boolean = false,
+    val smsNotificationsEnabled: Boolean = false,
+    val buyerCounty: String = "Nairobi",
+    val buyerChequeBankName: String = "",
+    val buyerChequeAccountName: String = "",
+    val buyerChequeAccountNumber: String = "",
+    val buyerChequeBranch: String = "",
     val isPlacingOrder: Boolean = false,
     val lastPlacedOrderId: String? = null,
     val marketplaceFeedback: MarketplaceFeedback? = null,

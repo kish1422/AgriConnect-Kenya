@@ -1013,5 +1013,168 @@ test("Stage 10: kish14@gmail.com CEO bootstrap, Super Admin directory sync, and 
   await assertSucceeds(stockStaffDb.collection("admin_batches").doc("prod-veg-test").delete());
 });
 
+test("Stage 11: direct farmer listing (mandatory photo), COMPANY_CHEQUE order, allocations isolation, payment claims, notification outbox, and Super Admin SMS toggle", async () => {
+  const ts = nowMinus(5000);
+  const sampleJpeg = "data:image/jpeg;base64," + "A".repeat(80);
+  const STAFF_UID = "staff_orders_s11";
+  await testEnv.withSecurityRulesDisabled(async (ctx) => {
+    const f = ctx.firestore();
+    await f.collection("admins").doc(ADMIN_UID).set({ userId: ADMIN_UID, active: true, createdAt: ts });
+    await f.collection("staff_members").doc(STAFF_UID).set({
+      uid: STAFF_UID, email: "ops@agriconnect.co.ke", displayName: "Ops Staff",
+      jobTitle: "Operations", duties: ["ORDERS_AND_DISPATCH", "PAYMENTS_AND_BILLING"],
+      active: true, assignedBySuperAdminUid: ADMIN_UID, createdAt: ts, updatedAt: ts,
+    });
+    await f.collection("user_accounts").doc(BUYER_UID).set({
+      userId: BUYER_UID, role: "BUYER", email: "buyer@example.co.ke", displayName: "Jane Buyer",
+      emailVerified: true, createdAt: ts, updatedAt: ts,
+    });
+    await f.collection("user_accounts").doc(FARMER_UID).set({
+      userId: FARMER_UID, role: "FARMER", email: "farmer1@example.co.ke", displayName: "Wanjiku",
+      emailVerified: true, createdAt: ts, updatedAt: ts,
+    });
+    await f.collection("farmer_profiles").doc(FARMER_UID).set(validFarmerPayload(FARMER_UID, { verificationStatus: "APPROVED" }));
+    await f.collection("farmer_profiles").doc(PENDING_FARMER_UID).set(validFarmerPayload(PENDING_FARMER_UID, { verificationStatus: "PENDING" }));
+  });
+
+  const superDb = testEnv.authenticatedContext(ADMIN_UID).firestore();
+  const staffDb = testEnv.authenticatedContext(STAFF_UID).firestore();
+  const farmerDb = testEnv.authenticatedContext(FARMER_UID).firestore();
+  const otherFarmerDb = testEnv.authenticatedContext(OTHER_FARMER_UID).firestore();
+  const pendingFarmerDb = testEnv.authenticatedContext(PENDING_FARMER_UID).firestore();
+  const buyerDb = testEnv.authenticatedContext(BUYER_UID).firestore();
+
+  // 1. Direct farmer listing: mandatory photo & approved status enforced
+  const baseListing = {
+    name: "Dry White Maize",
+    category: "CEREALS_AND_GRAINS",
+    grade: "A",
+    unit: "90 kg bag",
+    approvedPriceKsh: 3800,
+    availableQuantity: 25,
+    shortDescription: "Sun-dried Grade A maize straight from Mwea farm.",
+    farmerUid: FARMER_UID,
+    farmName: "Mwea Ridge Farm",
+    farmerCounty: "Kirinyaga",
+    farmerCoversDelivery: false,
+    farmerListing: true,
+    verificationStatus: "PENDING_VERIFICATION",
+    active: true,
+    publishedAt: ts,
+    updatedAt: ts,
+  };
+  await assertFails(farmerDb.collection("public_catalog").doc("farm-nophoto").set(baseListing));
+  await assertFails(pendingFarmerDb.collection("public_catalog").doc("farm-pending").set({
+    ...baseListing, farmerUid: PENDING_FARMER_UID, imageDataUrl: sampleJpeg,
+  }));
+  await assertSucceeds(farmerDb.collection("public_catalog").doc("farm-ok").set({
+    ...baseListing, imageDataUrl: sampleJpeg,
+  }));
+  // Farmer cannot self-verify or delete; Super Admin can verify/suspend
+  await assertFails(farmerDb.collection("public_catalog").doc("farm-ok").update({
+    ...baseListing, imageDataUrl: sampleJpeg, verificationStatus: "VERIFIED", updatedAt: nowMinus(100),
+  }));
+  await assertSucceeds(superDb.collection("public_catalog").doc("farm-ok").update({
+    verificationStatus: "VERIFIED", active: true, updatedAt: nowMinus(100),
+  }));
+  await assertSucceeds(superDb.collection("public_catalog").doc("farm-ok").update({
+    verificationStatus: "SUSPENDED", active: false, updatedAt: nowMinus(50),
+  }));
+
+  // 2. Buyer places COMPANY_CHEQUE order with chequeBankDetails
+  await assertSucceeds(buyerDb.collection("buyer_orders").doc("AC-20261230-CHQ1").set(
+    validBuyerOrderPayload("AC-20261230-CHQ1", BUYER_UID, {
+      paymentChannel: "COMPANY_CHEQUE",
+      itemsSubtotalKsh: 870,
+      deliveryFeeKsh: 0,
+      totalKsh: 870,
+      chequeBankDetails: { bankName: "KCB Bank", accountName: "Acme Foods", accountNumber: "12345678", branch: "Westlands" },
+    })
+  ));
+
+  // 3. Per-farmer allocation isolation (zero cross-farmer reads)
+  const allocId = `AC-20261230-CHQ1_${FARMER_UID}`;
+  await assertSucceeds(buyerDb.collection("farmer_order_allocations").doc(allocId).set({
+    id: allocId,
+    orderId: "AC-20261230-CHQ1",
+    buyerUid: BUYER_UID,
+    farmerUid: FARMER_UID,
+    farmName: "Mwea Ridge Farm",
+    originCounty: "Kirinyaga",
+    deliveryCounty: "Nairobi",
+    distanceKm: 120.5,
+    totalWeightKg: 90,
+    farmerCoversDelivery: false,
+    deliveryFeeKsh: 2660,
+    items: [{ listingId: "farm-ok", name: "Dry White Maize", grade: "A", unit: "90 kg bag", quantity: 1, unitPriceKsh: 3800, lineTotalKsh: 3800 }],
+    grossAmountKsh: 3800,
+    commissionRatePercent: 5,
+    commissionAmountKsh: 190,
+    netFarmerPayoutKsh: 3610,
+    status: "PENDING_ACCEPTANCE",
+    payoutStatus: "UNPAID",
+    invoiceIssued: false,
+    createdAt: ts,
+    updatedAt: ts,
+  }));
+  await assertSucceeds(farmerDb.collection("farmer_order_allocations").doc(allocId).get());
+  await assertFails(otherFarmerDb.collection("farmer_order_allocations").doc(allocId).get());
+  await assertSucceeds(farmerDb.collection("farmer_order_allocations").doc(allocId).update({
+    status: "ACCEPTED", invoiceIssued: true, respondedAtMillis: Date.now(), updatedAt: nowMinus(50),
+  }));
+  await assertSucceeds(staffDb.collection("farmer_order_allocations").doc(allocId).update({
+    payoutStatus: "PAID", payoutRef: "MPESA-PAY123", updatedAt: nowMinus(20),
+  }));
+
+  // 4. Forwarded M-Pesa payment claim
+  await assertSucceeds(buyerDb.collection("payment_claims").doc("claim_1").set({
+    orderId: "AC-20261230-CHQ1",
+    buyerUid: BUYER_UID,
+    buyerName: "Jane Buyer",
+    channel: "MPESA_FORWARDED_SMS",
+    amountKsh: 870,
+    mpesaMessage: "QWE45RTY67 Confirmed. Ksh870.00 sent to AGRICONNECT",
+    extractedCode: "QWE45RTY67",
+    status: "PENDING_REVIEW",
+    createdAt: ts,
+    updatedAt: ts,
+  }));
+  await assertFails(buyerDb.collection("payment_claims").doc("claim_1").update({
+    status: "CONFIRMED", reviewedByUid: BUYER_UID, reviewNote: "self-approve", updatedAt: nowMinus(10),
+  }));
+  await assertSucceeds(staffDb.collection("payment_claims").doc("claim_1").update({
+    status: "CONFIRMED", reviewedByUid: STAFF_UID, reviewNote: "Matched Paybill", updatedAt: nowMinus(10),
+  }));
+
+  // 5. Email-first notification outbox
+  await assertSucceeds(buyerDb.collection("notification_outbox").doc("notif_email_1").set({
+    recipientUid: FARMER_UID,
+    createdByUid: BUYER_UID,
+    recipientRole: "FARMER",
+    orderId: "AC-20261230-CHQ1",
+    channel: "EMAIL",
+    subject: "New Order AC-20261230-CHQ1",
+    body: "Please review and accept your order.",
+    status: "QUEUED",
+    createdAt: ts,
+  }));
+
+  // 6. Super Admin-only SMS toggle
+  await assertSucceeds(superDb.collection("platform_config").doc("global").set({
+    smsNotificationsEnabled: true,
+    updatedByUid: ADMIN_UID,
+    updatedByEmail: "kishmaurice14@gmail.com",
+    updatedAtMillis: Date.now(),
+    updatedAt: nowMinus(50),
+  }));
+  await assertFails(staffDb.collection("platform_config").doc("global").update({
+    smsNotificationsEnabled: false, updatedByUid: STAFF_UID, updatedAt: nowMinus(20),
+  }));
+  await assertFails(buyerDb.collection("platform_config").doc("global").update({
+    smsNotificationsEnabled: false, updatedByUid: BUYER_UID, updatedAt: nowMinus(20),
+  }));
+});
+
+
 
 

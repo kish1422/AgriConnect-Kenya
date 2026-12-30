@@ -54,6 +54,7 @@ import kotlinx.coroutines.tasks.await
 fun AccountFlowHost(
     preferredRole: SelectableRole?,
     initialBuyerTab: Int = 0,
+    onOpenGuides: () -> Unit = {},
     onBackHome: () -> Unit,
 ) {
     BackHandler { onBackHome() }
@@ -127,6 +128,7 @@ fun AccountFlowHost(
                     displayName = user.displayName.orEmpty(),
                     preferredRole = preferredRole,
                     initialBuyerTab = initialBuyerTab,
+                    onOpenGuides = onOpenGuides,
                     onBackHome = onBackHome,
                 )
             }
@@ -142,6 +144,7 @@ private fun AuthenticatedAccountPortal(
     displayName: String,
     preferredRole: SelectableRole?,
     initialBuyerTab: Int,
+    onOpenGuides: () -> Unit,
     onBackHome: () -> Unit,
 ) {
     val context = LocalContext.current
@@ -343,6 +346,13 @@ private fun AuthenticatedAccountPortal(
                         catalogProducts = state.catalogProducts,
                         onSaveManagedProduct = accountViewModel::saveManagedProduct,
                         onDeleteManagedProduct = accountViewModel::deleteManagedProduct,
+                        onSetProductVerificationStatus = accountViewModel::setProductVerificationStatus,
+                        allAllocations = state.allAllocations,
+                        allPaymentClaims = state.allPaymentClaims,
+                        onMarkAllocationPayoutPaid = accountViewModel::markAllocationPayoutPaid,
+                        onRelabelOrderPaymentStatus = accountViewModel::relabelOrderPaymentStatus,
+                        onReviewPaymentClaim = accountViewModel::reviewPaymentClaim,
+                        onToggleSmsNotifications = accountViewModel::toggleSmsNotifications,
                         onBackHome = onBackHome,
                         onSignOut = handleSignOut,
                     )
@@ -407,6 +417,26 @@ private fun AuthenticatedAccountPortal(
                                 onSuccessClear = onClear,
                             )
                         },
+                        myCatalogListings = state.myCatalogListings,
+                        farmerAllocations = state.farmerAllocations,
+                        onPublishDirectProduct = { farmName, county, name, category, grade, unit, price, qty, desc, coversDelivery, imageDataUrl ->
+                            accountViewModel.publishFarmerProduct(
+                                existingListingId = null,
+                                farmName = farmName,
+                                farmerCounty = county,
+                                name = name,
+                                category = category,
+                                grade = grade,
+                                unit = unit,
+                                priceKsh = price,
+                                availableQuantity = qty,
+                                shortDescription = desc,
+                                farmerCoversDelivery = coversDelivery,
+                                imageDataUrl = imageDataUrl,
+                            )
+                        },
+                        onRespondToAllocation = accountViewModel::respondToFarmerAllocation,
+                        onOpenGuides = onOpenGuides,
                         onBackHome = onBackHome,
                         onSignOut = handleSignOut,
                     )
@@ -426,6 +456,8 @@ private fun AuthenticatedAccountPortal(
                         receipts = state.buyerReceipts,
                         creditNotes = state.buyerCreditNotes,
                         paymentTransactions = state.buyerTransactions,
+                        buyerAllocations = state.buyerAllocations,
+                        buyerPaymentClaims = state.buyerPaymentClaims,
                         initialTab = initialBuyerTab,
                         isBusy = isBusy,
                         feedback = feedback,
@@ -440,6 +472,9 @@ private fun AuthenticatedAccountPortal(
                                 county = county,
                             )
                         },
+                        onSaveCompanyBankDetails = accountViewModel::saveBuyerCompanyBankDetails,
+                        onSubmitPaymentClaim = accountViewModel::submitPaymentClaim,
+                        onCancelRefusedAllocation = accountViewModel::cancelRefusedAllocation,
                         onSendVerificationEmail = accountViewModel::sendEmailVerification,
                         onRequestStkSandbox = accountViewModel::requestStkPushSandbox,
                         onFileComplaint = { orderId, category, description ->

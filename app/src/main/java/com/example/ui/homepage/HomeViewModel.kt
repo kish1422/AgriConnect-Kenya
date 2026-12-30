@@ -6,6 +6,7 @@ import androidx.lifecycle.viewModelScope
 import com.example.data.DemoMarketplaceRepository
 import com.example.data.firestore.AccountRepository
 import com.example.data.firestore.CartItem
+import com.example.data.firestore.ChequeBankDetailsDoc
 import com.example.data.firestore.DeliveryMethod
 import com.example.data.firestore.OrderRepository
 import com.example.data.firestore.PaymentChannel
@@ -100,7 +101,16 @@ class HomeViewModel(
                         emit(null)
                     }
                     .collect { profile ->
-                        _uiState.update { it.copy(allowPayAfterDelivery = profile?.allowPayAfterDelivery == true) }
+                        _uiState.update {
+                            it.copy(
+                                allowPayAfterDelivery = profile?.allowPayAfterDelivery == true,
+                                buyerCounty = profile?.county?.takeIf { c -> c.isNotBlank() } ?: it.buyerCounty,
+                                buyerChequeBankName = profile?.companyBankName.orEmpty(),
+                                buyerChequeAccountName = profile?.companyBankAccountName.orEmpty(),
+                                buyerChequeAccountNumber = profile?.companyBankAccountNumber.orEmpty(),
+                                buyerChequeBranch = profile?.companyBankBranch.orEmpty(),
+                            )
+                        }
                     }
             }
         }
@@ -235,6 +245,7 @@ class HomeViewModel(
         deliveryNotes: String,
         paymentPlan: PaymentPlan = PaymentPlan.FULL,
         paymentChannel: PaymentChannel = PaymentChannel.MPESA_PAYBILL,
+        chequeBankDetails: ChequeBankDetailsDoc? = null,
     ) {
         val repo = orderRepository
         if (repo == null) {
@@ -245,6 +256,7 @@ class HomeViewModel(
         }
         val items = _uiState.value.cartItems
         val depositPercent = _uiState.value.paymentConfig.defaultDepositPercent
+        val smsEnabled = _uiState.value.smsNotificationsEnabled
         viewModelScope.launch {
             _uiState.update { it.copy(isPlacingOrder = true, marketplaceFeedback = null) }
             val result = repo.placeOrderAtomic(
@@ -258,6 +270,8 @@ class HomeViewModel(
                 paymentPlan = paymentPlan,
                 paymentChannel = paymentChannel,
                 depositPercent = depositPercent,
+                smsNotificationsEnabled = smsEnabled,
+                chequeBankDetails = chequeBankDetails,
             )
             result.fold(
                 onSuccess = { orderId ->
@@ -303,6 +317,10 @@ class HomeViewModel(
         _uiState.update { it.copy(activeSheet = HomeSheet.PrivacyModel) }
     }
 
+    fun openOrderBotSheet() {
+        _uiState.update { it.copy(activeSheet = HomeSheet.OrderBot) }
+    }
+
     fun dismissSheet() {
         _uiState.update { it.copy(activeSheet = HomeSheet.None) }
     }
@@ -323,10 +341,11 @@ class HomeViewModel(
             safeLiveFlow,
             repository.observePublicListings(null),
             safePlatformConfigFlow,
-        ) { remoteLiveItems, bundledLiveItems, _ ->
+        ) { remoteLiveItems, bundledLiveItems, cfg ->
             // Once Firestore public_catalog is populated, treat it as the single source of truth
             // so Admin/Staff edits, pauses, and deletes immediately take effect for buyers.
             val catalog = if (remoteLiveItems.isNotEmpty()) remoteLiveItems else bundledLiveItems
+            _uiState.update { it.copy(smsNotificationsEnabled = cfg.smsNotificationsEnabled) }
             Triple(catalog, 0, true)
         }
 

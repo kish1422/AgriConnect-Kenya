@@ -72,11 +72,13 @@ import com.example.data.firestore.CompanyPaymentConfigDoc
 import com.example.data.firestore.ComplaintStatus
 import com.example.data.firestore.CreditNoteDoc
 import com.example.data.firestore.FarmerApprovalStatus
+import com.example.data.firestore.FarmerOrderAllocationDoc
 import com.example.data.firestore.FarmerProfileDoc
 import com.example.data.firestore.FarmerSubmissionDoc
 import com.example.data.firestore.FiscalInvoiceDoc
 import com.example.data.firestore.OrderFulfillmentStatus
 import com.example.data.firestore.PaymentChannel
+import com.example.data.firestore.PaymentClaimDoc
 import com.example.data.firestore.PaymentReceiptDoc
 import com.example.data.firestore.PaymentTransactionDoc
 import com.example.data.firestore.PublicCatalogDoc
@@ -207,6 +209,13 @@ fun AdminPortalScreen(
         onSuccess: () -> Unit,
     ) -> Unit = { _, _, _, _, _, _, _, _, _, _, _, _, _, _, _ -> },
     onDeleteManagedProduct: (listingId: String, name: String) -> Unit = { _, _ -> },
+    onSetProductVerificationStatus: (listingId: String, name: String, newStatus: String, active: Boolean) -> Unit = { _, _, _, _ -> },
+    allAllocations: List<FarmerOrderAllocationDoc> = emptyList(),
+    allPaymentClaims: List<PaymentClaimDoc> = emptyList(),
+    onMarkAllocationPayoutPaid: (FarmerOrderAllocationDoc, String) -> Unit = { _, _ -> },
+    onRelabelOrderPaymentStatus: (BuyerOrderDoc, Boolean, String, String) -> Unit = { _, _, _, _ -> },
+    onReviewPaymentClaim: (PaymentClaimDoc, Boolean, String) -> Unit = { _, _, _ -> },
+    onToggleSmsNotifications: (Boolean) -> Unit = {},
     onBackHome: () -> Unit,
     onSignOut: () -> Unit,
 ) {
@@ -417,6 +426,13 @@ fun AdminPortalScreen(
             }
 
             if (activeTab == AdminTabKey.FARMERS) {
+                if (signedInUsers.isNotEmpty()) {
+                    item {
+                        Column(modifier = Modifier.widthIn(max = 760.dp)) {
+                            AdminSignedInAccountsCard(signedInUsers = signedInUsers)
+                        }
+                    }
+                }
                 if (filteredFarmers.isEmpty()) {
                     item {
                         EmptyListNotice(
@@ -481,6 +497,7 @@ fun AdminPortalScreen(
                         isBusy = isBusy,
                         onSaveManagedProduct = onSaveManagedProduct,
                         onDeleteManagedProduct = onDeleteManagedProduct,
+                        onSetProductVerificationStatus = onSetProductVerificationStatus,
                         onSaveDefaultMargin = onSaveDefaultMargin,
                         onSaveBatch = onSaveBatchPricing,
                         modifier = Modifier.widthIn(max = 760.dp),
@@ -488,33 +505,53 @@ fun AdminPortalScreen(
                 }
             } else if (activeTab == AdminTabKey.ORDERS) {
                 item {
-                    AdminOrdersContent(
-                        orders = orders,
-                        batches = batches,
-                        isBusy = isBusy,
-                        onUpdateOrder = onUpdateOrder,
+                    Column(
                         modifier = Modifier.widthIn(max = 760.dp),
-                    )
+                        verticalArrangement = Arrangement.spacedBy(12.dp),
+                    ) {
+                        AdminAllocationsAndPayoutsCard(
+                            orders = orders,
+                            allocations = allAllocations,
+                            isBusy = isBusy,
+                            onMarkPayoutPaid = onMarkAllocationPayoutPaid,
+                            onRelabelOrder = onRelabelOrderPaymentStatus,
+                        )
+                        AdminOrdersContent(
+                            orders = orders,
+                            batches = batches,
+                            isBusy = isBusy,
+                            onUpdateOrder = onUpdateOrder,
+                        )
+                    }
                 }
             } else if (activeTab == AdminTabKey.PAYMENTS) {
                 item {
-                    AdminPaymentsContent(
-                        config = paymentConfig,
-                        orders = orders,
-                        transactions = paymentTransactions,
-                        invoices = invoices,
-                        receipts = receipts,
-                        creditNotes = creditNotes,
-                        bankEvents = bankEvents,
-                        isBusy = isBusy,
-                        onSaveConfig = onSavePaymentConfig,
-                        onRecordConfirmedPayment = onRecordConfirmedOrderPayment,
-                        onRecordFailedCallback = onRecordFailedCallback,
-                        onIssueCreditNote = onIssueCreditNote,
-                        onCheckEtimsStatus = onCheckEtimsStatus,
-                        onMatchDepositToOrder = onMatchBankDeposit,
+                    Column(
                         modifier = Modifier.widthIn(max = 760.dp),
-                    )
+                        verticalArrangement = Arrangement.spacedBy(12.dp),
+                    ) {
+                        AdminPaymentClaimsCard(
+                            claims = allPaymentClaims,
+                            isBusy = isBusy,
+                            onReviewClaim = onReviewPaymentClaim,
+                        )
+                        AdminPaymentsContent(
+                            config = paymentConfig,
+                            orders = orders,
+                            transactions = paymentTransactions,
+                            invoices = invoices,
+                            receipts = receipts,
+                            creditNotes = creditNotes,
+                            bankEvents = bankEvents,
+                            isBusy = isBusy,
+                            onSaveConfig = onSavePaymentConfig,
+                            onRecordConfirmedPayment = onRecordConfirmedOrderPayment,
+                            onRecordFailedCallback = onRecordFailedCallback,
+                            onIssueCreditNote = onIssueCreditNote,
+                            onCheckEtimsStatus = onCheckEtimsStatus,
+                            onMatchDepositToOrder = onMatchBankDeposit,
+                        )
+                    }
                 }
             } else if (activeTab == AdminTabKey.DISPUTES) {
                 item {
@@ -583,6 +620,7 @@ fun AdminPortalScreen(
                             integrationConfigs = integrationConfigs,
                             isBusy = isBusy,
                             onToggleLiveMode = onToggleLiveMode,
+                            onToggleSmsNotifications = onToggleSmsNotifications,
                             onSaveVaultEndpoint = onSaveVaultEndpoint,
                             onSaveIntegration = onSaveIntegration,
                         )

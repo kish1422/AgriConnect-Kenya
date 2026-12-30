@@ -660,6 +660,145 @@ class TradeRepository(
             Result.failure(e)
         }
     }
+
+    // Farmer: observe their own direct marketplace listings
+    fun observeMyCatalogListings(farmerUid: String): Flow<List<PublicCatalogDoc>> =
+        db.collection(FirestoreCollections.PUBLIC_CATALOG)
+            .whereEqualTo("farmerUid", farmerUid)
+            .snapshots()
+            .map { snapshot ->
+                snapshot.toObjects(PublicCatalogDoc::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                    .sortedByDescending { it.updatedAt?.seconds ?: 0L }
+            }
+
+    /**
+     * Direct farmer product publishing straight to the live catalog.
+     * Picture upload is MANDATORY. Private phone/email/ID are NEVER written here.
+     */
+    suspend fun publishFarmerProduct(
+        existingListingId: String? = null,
+        farmName: String,
+        farmerCounty: String,
+        name: String,
+        category: ProduceCategory,
+        grade: ProduceGrade,
+        unit: String,
+        priceKsh: Int,
+        availableQuantity: Double,
+        shortDescription: String,
+        farmerCoversDelivery: Boolean,
+        imageDataUrl: String?,
+    ): Result<String> {
+        val cleanName = name.trim()
+        val cleanUnit = unit.trim()
+        val cleanFarm = farmName.trim().take(100)
+        val cleanCounty = farmerCounty.trim().take(40)
+        val listingId = existingListingId?.trim()?.takeIf { it.isNotBlank() }
+            ?: "farm-${buildBatchDocId(buildBatchKey(cleanName, grade, cleanUnit)).take(36)}-${System.currentTimeMillis() % 100000}"
+        val catalogPath = "${FirestoreCollections.PUBLIC_CATALOG}/$listingId"
+        return try {
+            val farmerUid = requireUserId()
+            require(cleanName.length in 2..80) { "Product name must be 2–80 characters." }
+            require(cleanUnit.length in 1..40) { "Unit is required (e.g. kg, 90 kg bag)." }
+            require(cleanFarm.length >= 2) { "Farm name is required on your farmer profile." }
+            require(cleanCounty in KenyaFormatters.kenyanCounties) { "Select a valid Kenyan county." }
+            require(priceKsh > 0 && priceKsh <= 10_000_000) { "Enter a valid price in KSh > 0." }
+            require(availableQuantity > 0.0 && availableQuantity <= 1_000_000.0) { "Available quantity must be greater than 0." }
+            val safeImageUrl = ImageCompressor.sanitizeJpegDataUrl(imageDataUrl)
+                ?: throw IllegalArgumentException("Product photo is mandatory. Please select or take a picture first.")
+            val cleanDesc = shortDescription.trim().take(400).ifBlank {
+                "Fresh Grade ${grade.label} $cleanName directly from $cleanFarm in $cleanCounty."
+            }
+
+            val ref = db.collection(FirestoreCollections.PUBLIC_CATALOG).document(listingId)
+            if (existingListingId.isNullOrBlank()) {
+                val payload = mapOf<String, Any>(
+                    "name" to cleanName,
+                    "category" to category.name,
+                    "grade" to grade.name,
+                    "unit" to cleanUnit,
+                    "approvedPriceKsh" to priceKsh.toLong(),
+                    "availableQuantity" to availableQuantity,
+                    "shortDescription" to cleanDesc,
+                    "imageDataUrl" to safeImageUrl,
+                    "farmerUid" to farmerUid,
+                    "farmName" to cleanFarm,
+                    "farmerCounty" to cleanCounty,
+                    "farmerCoversDelivery" to farmerCoversDelivery,
+                    "verificationStatus" to "PENDING_VERIFICATION",
+                    "farmerListing" to true,
+                    "active" to true,
+                    "publishedAt" to FieldValue.serverTimestamp(),
+                    "updatedAt" to FieldValue.serverTimestamp(),
+                )
+                ref.set(payload).await()
+            } else {
+                val payload = mapOf<String, Any>(
+                    "name" to cleanName,
+                    "category" to category.name,
+                    "grade" to grade.name,
+                    "unit" to cleanUnit,
+                    "approvedPriceKsh" to priceKsh.toLong(),
+                    "availableQuantity" to availableQuantity,
+                    "shortDescription" to cleanDesc,
+                    "imageDataUrl" to safeImageUrl,
+                    "farmerCoversDelivery" to farmerCoversDelivery,
+                    "active" to true,
+                    "updatedAt" to FieldValue.serverTimestamp(),
+                )
+                ref.update(payload).await()
+            }
+            Result.success(listingId)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.WRITE, catalogPath)
+            Result.failure(e)
+        }
+    }
+
+    /** Admin / STOCK_AND_PRICING staff action: Verify, Suspend, or Unsuspend any product listing. */
+    suspend fun setProductVerificationStatus(
+        listingId: String,
+        newStatus: String,
+        active: Boolean,
+    ): Result<Unit> {
+        val cleanId = listingId.trim()
+        val catalogPath = "${FirestoreCollections.PUBLIC_CATALOG}/$cleanId"
+        return try {
+            val adminUid = requireUserId()
+            require(newStatus in setOf("VERIFIED", "SUSPENDED", "PENDING_VERIFICATION")) {
+                "Invalid verification status."
+            }
+            db.collection(FirestoreCollections.PUBLIC_CATALOG).document(cleanId)
+                .update(
+                    mapOf(
+                        "verificationStatus" to newStatus,
+                        "active" to active,
+                        "updatedAt" to FieldValue.serverTimestamp(),
+                    )
+                )
+                .await()
+            runCatching {
+                db.collection(FirestoreCollections.ADMIN_AUDIT_LOGS).add(
+                    mapOf(
+                        "actionType" to "PRODUCT_STATUS_CHANGED",
+                        "targetId" to cleanId,
+                        "summary" to "Product $cleanId set to $newStatus (active=$active).",
+                        "actorUid" to adminUid,
+                        "createdAtMillis" to System.currentTimeMillis(),
+                        "createdAt" to FieldValue.serverTimestamp(),
+                    )
+                ).await()
+            }
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, catalogPath)
+            Result.failure(e)
+        }
+    }
 }
 
 fun calculateFromDocs(

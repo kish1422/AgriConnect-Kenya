@@ -221,6 +221,140 @@ object FiscalPdfGenerator {
         return outFile
     }
 
+    fun generateOrderInvoicePdf(
+        context: Context,
+        order: com.example.data.firestore.BuyerOrderDoc,
+    ): File {
+        val doc = PdfDocument()
+        val page = doc.startPage(PdfDocument.PageInfo.Builder(PAGE_WIDTH, PAGE_HEIGHT, 1).create())
+        val c = page.canvas
+        var y = 46f
+
+        val titlePaint = Paint().apply { color = FOREST_GREEN; textSize = 20f; typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD) }
+        val subPaint = Paint().apply { color = FRESH_GREEN; textSize = 10f }
+        val boldPaint = Paint().apply { color = Color.BLACK; textSize = 11f; typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD) }
+        val bodyPaint = Paint().apply { color = Color.DKGRAY; textSize = 10f }
+        val mutedPaint = Paint().apply { color = Color.GRAY; textSize = 9f }
+        val bgPaint = Paint()
+
+        c.drawText("AgriConnect Kenya", MARGIN, y, titlePaint)
+        c.drawText("ORDER INVOICE", PAGE_WIDTH - MARGIN - 150f, y, titlePaint)
+        y += 15f
+        c.drawText("Connecting Farmers. Empowering Markets.", MARGIN, y, subPaint)
+        y += 22f
+
+        bgPaint.color = AMBER_BG
+        c.drawRect(MARGIN, y, PAGE_WIDTH - MARGIN, y + 26f, bgPaint)
+        val warnPaint = Paint().apply { color = AMBER_TEXT; textSize = 9.5f; typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD) }
+        c.drawText("$NOT_ETIMS_INVOICE_LABEL — Issued after all farmers accepted order.", MARGIN + 10f, y + 17f, warnPaint)
+        y += 40f
+
+        c.drawText("Order / Invoice Ref: ${order.invoiceNumber ?: order.orderId}", MARGIN, y, boldPaint)
+        c.drawText("Payment Status: ${order.parsedPaymentStatus.displayLabel}", 340f, y, boldPaint); y += 16f
+        c.drawText("Buyer: ${order.buyerName}", MARGIN, y, bodyPaint)
+        c.drawText("County: ${order.deliveryCounty}", 340f, y, bodyPaint); y += 16f
+        c.drawText("Address: ${order.deliveryAddress.take(65)}", MARGIN, y, bodyPaint); y += 22f
+
+        bgPaint.color = FOREST_GREEN
+        c.drawRect(MARGIN, y, PAGE_WIDTH - MARGIN, y + 22f, bgPaint)
+        val hdrPaint = Paint().apply { color = Color.WHITE; textSize = 10f; typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD) }
+        c.drawText("Produce", MARGIN + 8f, y + 15f, hdrPaint)
+        c.drawText("Qty", 295f, y + 15f, hdrPaint)
+        c.drawText("Unit Price", 370f, y + 15f, hdrPaint)
+        c.drawText("Total (KSh)", 470f, y + 15f, hdrPaint)
+        y += 34f
+
+        order.items.take(18).forEach { item ->
+            c.drawText("${item.name} (Grade ${item.grade})", MARGIN + 8f, y, bodyPaint)
+            c.drawText("${KenyaFormatters.formatQuantity(item.quantity)} ${item.unit}", 295f, y, bodyPaint)
+            c.drawText("KSh ${KenyaFormatters.formatWholeKsh(item.unitPriceKsh.toInt())}", 370f, y, bodyPaint)
+            c.drawText(KenyaFormatters.formatWholeKsh(item.lineTotalKsh.toInt()), 470f, y, bodyPaint)
+            y += 18f
+        }
+
+        y += 10f
+        bgPaint.color = LIGHT_BG
+        c.drawRect(MARGIN, y, PAGE_WIDTH - MARGIN, y + 84f, bgPaint)
+        c.drawText("Produce Subtotal: KSh ${KenyaFormatters.formatWholeKsh(order.effectiveSubtotalKsh.toInt())}", 310f, y + 18f, bodyPaint)
+        c.drawText("Delivery Fee: KSh ${KenyaFormatters.formatWholeKsh(order.deliveryFeeKsh.toInt())}", 310f, y + 34f, bodyPaint)
+        c.drawText("Grand Total: KSh ${KenyaFormatters.formatWholeKsh(order.totalKsh.toInt())}", 310f, y + 54f, boldPaint)
+        c.drawText("Paid: KSh ${KenyaFormatters.formatWholeKsh(order.paidAmountKsh.toInt())}  |  Bal: KSh ${KenyaFormatters.formatWholeKsh(order.effectiveBalanceDueKsh.toInt())}", 310f, y + 72f, bodyPaint)
+
+        c.drawText("Each farmer is responsible for filing their own tax returns. AgriConnect Kenya files its company returns separately.", MARGIN, PAGE_HEIGHT - 48f, mutedPaint)
+        doc.finishPage(page)
+        val outFile = ensureOutputFile(context, "INV-${order.orderId}.pdf")
+        FileOutputStream(outFile).use { doc.writeTo(it) }
+        doc.close()
+        return outFile
+    }
+
+    fun generateFarmerSettlementInvoicePdf(
+        context: Context,
+        alloc: com.example.data.firestore.FarmerOrderAllocationDoc,
+    ): File {
+        val doc = PdfDocument()
+        val page = doc.startPage(PdfDocument.PageInfo.Builder(PAGE_WIDTH, PAGE_HEIGHT, 1).create())
+        val c = page.canvas
+        var y = 46f
+
+        val titlePaint = Paint().apply { color = FOREST_GREEN; textSize = 19f; typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD) }
+        val subPaint = Paint().apply { color = FRESH_GREEN; textSize = 10f }
+        val boldPaint = Paint().apply { color = Color.BLACK; textSize = 11f; typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD) }
+        val bodyPaint = Paint().apply { color = Color.DKGRAY; textSize = 10f }
+        val mutedPaint = Paint().apply { color = Color.GRAY; textSize = 9f }
+        val bgPaint = Paint()
+
+        c.drawText("AgriConnect Kenya", MARGIN, y, titlePaint)
+        c.drawText("FARMER SETTLEMENT", PAGE_WIDTH - MARGIN - 190f, y, titlePaint)
+        y += 15f
+        c.drawText("Supplier Order Confirmation & Settlement Invoice", MARGIN, y, subPaint)
+        y += 28f
+
+        c.drawText("Order ID: ${alloc.orderId}", MARGIN, y, boldPaint)
+        c.drawText("Status: ${alloc.parsedStatus.displayLabel}", 330f, y, boldPaint); y += 16f
+        c.drawText("Farm: ${alloc.farmName} (${alloc.originCounty})", MARGIN, y, bodyPaint)
+        c.drawText("Destination County: ${alloc.deliveryCounty}", 330f, y, bodyPaint); y += 16f
+        val delivText = if (alloc.farmerCoversDelivery) {
+            "Delivery Responsibility: FARMER COVERS DELIVERY"
+        } else {
+            "Delivery Responsibility: BUYER PAYS (KSh ${KenyaFormatters.formatWholeKsh(alloc.deliveryFeeKsh.toInt())})"
+        }
+        c.drawText(delivText, MARGIN, y, boldPaint); y += 24f
+
+        bgPaint.color = FOREST_GREEN
+        c.drawRect(MARGIN, y, PAGE_WIDTH - MARGIN, y + 22f, bgPaint)
+        val hdrPaint = Paint().apply { color = Color.WHITE; textSize = 10f; typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD) }
+        c.drawText("Ordered Item", MARGIN + 8f, y + 15f, hdrPaint)
+        c.drawText("Qty", 300f, y + 15f, hdrPaint)
+        c.drawText("Unit Price", 370f, y + 15f, hdrPaint)
+        c.drawText("Total (KSh)", 470f, y + 15f, hdrPaint)
+        y += 34f
+
+        alloc.items.take(18).forEach { item ->
+            c.drawText("${item.name} (Grade ${item.grade})", MARGIN + 8f, y, bodyPaint)
+            c.drawText("${KenyaFormatters.formatQuantity(item.quantity)} ${item.unit}", 300f, y, bodyPaint)
+            c.drawText("KSh ${KenyaFormatters.formatWholeKsh(item.unitPriceKsh.toInt())}", 370f, y, bodyPaint)
+            c.drawText(KenyaFormatters.formatWholeKsh(item.lineTotalKsh.toInt()), 470f, y, bodyPaint)
+            y += 18f
+        }
+
+        y += 10f
+        bgPaint.color = LIGHT_BG
+        c.drawRect(MARGIN, y, PAGE_WIDTH - MARGIN, y + 90f, bgPaint)
+        c.drawText("Gross Produce Total: KSh ${KenyaFormatters.formatWholeKsh(alloc.grossAmountKsh.toInt())}", 290f, y + 20f, bodyPaint)
+        c.drawText("AgriConnect 5% Commission: -KSh ${KenyaFormatters.formatWholeKsh(alloc.commissionAmountKsh.toInt())}", 290f, y + 38f, bodyPaint)
+        c.drawText("Net Payout Owed to Farm: KSh ${KenyaFormatters.formatWholeKsh(alloc.netFarmerPayoutKsh.toInt())}", 290f, y + 60f, boldPaint)
+        c.drawText("Payout Status: ${alloc.payoutStatus}${alloc.payoutRef?.let { " • Ref: $it" }.orEmpty()}", 290f, y + 78f, bodyPaint)
+
+        c.drawText("Tax Notice: ${alloc.taxNote}", MARGIN, PAGE_HEIGHT - 64f, mutedPaint)
+        c.drawText("Privacy Notice: Buyer personal contact details are strictly protected by AgriConnect Kenya.", MARGIN, PAGE_HEIGHT - 48f, mutedPaint)
+        doc.finishPage(page)
+        val outFile = ensureOutputFile(context, "FARM-INV-${alloc.orderId}.pdf")
+        FileOutputStream(outFile).use { doc.writeTo(it) }
+        doc.close()
+        return outFile
+    }
+
     fun shareOrOpenPdf(context: Context, pdfFile: File, title: String) {
         val uri = FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", pdfFile)
         val viewIntent = Intent(Intent.ACTION_VIEW).apply {

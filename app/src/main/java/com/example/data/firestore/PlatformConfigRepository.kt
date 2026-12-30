@@ -81,6 +81,40 @@ class PlatformConfigRepository(private val db: FirebaseFirestore) {
         ).await()
     }
 
+    suspend fun setSmsNotificationsEnabled(enabled: Boolean): Result<Unit> = runCatching {
+        val user = Firebase.auth.currentUser ?: error("Please sign in as Super Admin.")
+        val now = System.currentTimeMillis()
+        db.collection(FirestoreCollections.PLATFORM_CONFIG)
+            .document(GLOBAL_DOC_ID)
+            .set(
+                mapOf(
+                    "smsNotificationsEnabled" to enabled,
+                    "updatedAtMillis" to now,
+                    "updatedByUid" to user.uid,
+                    "updatedByEmail" to user.email.orEmpty(),
+                    "updatedAt" to FieldValue.serverTimestamp(),
+                ),
+                com.google.firebase.firestore.SetOptions.merge(),
+            )
+            .await()
+
+        db.collection(FirestoreCollections.ADMIN_AUDIT_LOGS).add(
+            mapOf(
+                "actionType" to "SMS_TOGGLE_CHANGED",
+                "targetId" to GLOBAL_DOC_ID,
+                "summary" to if (enabled) {
+                    "Super Admin ENABLED SMS order notifications for farmers."
+                } else {
+                    "Super Admin DISABLED SMS order notifications (email-only active)."
+                },
+                "actorUid" to user.uid,
+                "actorEmail" to user.email.orEmpty(),
+                "createdAtMillis" to now,
+                "createdAt" to FieldValue.serverTimestamp(),
+            )
+        ).await()
+    }
+
     suspend fun saveVaultEndpointUrl(urlInput: String): Result<String> = runCatching {
         val user = Firebase.auth.currentUser ?: error("Please sign in as Super Admin.")
         val trimmed = urlInput.trim()

@@ -109,6 +109,7 @@ fun AdminCatalogManagerCard(
         onSuccess: () -> Unit,
     ) -> Unit,
     onDeleteProduct: (listingId: String, name: String) -> Unit,
+    onSetProductVerificationStatus: (listingId: String, name: String, newStatus: String, active: Boolean) -> Unit = { _, _, _, _ -> },
     modifier: Modifier = Modifier,
 ) {
     val batchById = remember(savedBatches) { savedBatches.associateBy { it.id } }
@@ -291,6 +292,11 @@ fun AdminCatalogManagerCard(
                                         }
                                     }
                                 }
+                                AdminProductModerationRow(
+                                    product = product,
+                                    isBusy = isBusy,
+                                    onSetStatus = onSetProductVerificationStatus,
+                                )
                             }
                         }
                     }

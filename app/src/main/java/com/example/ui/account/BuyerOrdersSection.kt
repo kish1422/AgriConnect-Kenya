@@ -56,6 +56,7 @@ fun BuyerOrdersContent(
     isBusy: Boolean,
     onRequestStkSandbox: (order: BuyerOrderDoc, phone: String, amountKsh: Long) -> Unit = { _, _, _ -> },
     onOpenDocuments: () -> Unit = {},
+    onOrderClick: (BuyerOrderDoc) -> Unit = {},
     onFileComplaint: (orderId: String, category: ComplaintCategory, description: String) -> Unit,
 ) {
     var disputeOrder by remember { mutableStateOf<BuyerOrderDoc?>(null) }
@@ -86,6 +87,7 @@ fun BuyerOrdersContent(
                     border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
                     modifier = Modifier
                         .fillMaxWidth()
+                        .clickable { onOrderClick(order) }
                         .testTag("buyer_order_card_${order.orderId}"),
                 ) {
                     Column(
@@ -195,10 +197,19 @@ fun BuyerOrdersContent(
                             modifier = Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.spacedBy(8.dp),
                         ) {
+                            OutlinedButton(
+                                onClick = { onOrderClick(order) },
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .heightIn(min = 48.dp)
+                                    .testTag("order_details_button_${order.orderId}"),
+                            ) {
+                                Text("Details & Invoice")
+                            }
                             if (!order.invoiceNumber.isNullOrBlank() || order.paidAmountKsh > 0L) {
                                 OutlinedButton(
                                     onClick = onOpenDocuments,
-                                    modifier = Modifier.weight(1f).heightIn(min = 48.dp),
+                                    modifier = Modifier.weight(0.75f).heightIn(min = 48.dp),
                                 ) {
                                     Text("PDFs")
                                 }

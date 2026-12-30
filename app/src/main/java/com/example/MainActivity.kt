@@ -161,6 +161,11 @@ class MainActivity : ComponentActivity() {
                                 onDismissFeedback = homeViewModel::dismissFeedback,
                                 onToggleFavorite = homeViewModel::toggleFavorite,
                                 onAddToCart = homeViewModel::addToCart,
+                                onOrderNow = { listing, qty ->
+                                    homeViewModel.addToCart(listing, qty)
+                                    homeViewModel.dismissFeedback()
+                                    destination = AppDestination.CART
+                                },
                                 onOpenRelated = { related ->
                                     homeViewModel.dismissFeedback()
                                     selectedListing = related
@@ -182,6 +187,11 @@ class MainActivity : ComponentActivity() {
                         cartTotalKsh = homeState.cartTotalKsh,
                         paymentConfig = homeState.paymentConfig,
                         allowPayAfterDelivery = homeState.allowPayAfterDelivery,
+                        defaultBuyerCounty = homeState.buyerCounty,
+                        defaultBankName = homeState.buyerChequeBankName,
+                        defaultBankAccountName = homeState.buyerChequeAccountName,
+                        defaultBankAccountNumber = homeState.buyerChequeAccountNumber,
+                        defaultBankBranch = homeState.buyerChequeBranch,
                         isSignedIn = currentUser != null,
                         defaultBuyerName = currentUser?.displayName.orEmpty(),
                         isPlacingOrder = homeState.isPlacingOrder,
@@ -190,7 +200,7 @@ class MainActivity : ComponentActivity() {
                         onDismissFeedback = homeViewModel::dismissFeedback,
                         onUpdateQuantity = homeViewModel::updateCartQuantity,
                         onRemoveItem = homeViewModel::removeFromCart,
-                        onPlaceOrder = { buyerName, address, county, phone, method, notes, plan, channel ->
+                        onPlaceOrder = { buyerName, address, county, phone, method, notes, plan, channel, cheque ->
                             homeViewModel.placeOrder(
                                 buyerName = buyerName,
                                 deliveryAddress = address,
@@ -200,6 +210,7 @@ class MainActivity : ComponentActivity() {
                                 deliveryNotes = notes,
                                 paymentPlan = plan,
                                 paymentChannel = channel,
+                                chequeBankDetails = cheque,
                             )
                         },
                         onOpenAccount = {
@@ -218,6 +229,11 @@ class MainActivity : ComponentActivity() {
                     AppDestination.ACCOUNT -> AccountFlowHost(
                         preferredRole = preferredRole,
                         initialBuyerTab = if (openBuyerOrdersOnAccount) 1 else 0,
+                        onOpenGuides = {
+                            openBuyerOrdersOnAccount = false
+                            hubInitialTab = 0
+                            destination = AppDestination.KNOWLEDGE_HUB
+                        },
                         onBackHome = {
                             openBuyerOrdersOnAccount = false
                             destination = AppDestination.HOME

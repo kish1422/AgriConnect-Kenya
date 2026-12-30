@@ -129,6 +129,14 @@ class AccountRepository(
                     .sortedByDescending { it.createdAt?.seconds ?: 0L }
             }
 
+    fun observeAllUserAccountsForAdmin(): Flow<List<UserAccountDoc>> =
+        db.collection(FirestoreCollections.USER_ACCOUNTS)
+            .snapshots()
+            .map { snapshot ->
+                snapshot.toObjects(UserAccountDoc::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                    .sortedByDescending { it.updatedAt?.seconds ?: it.createdAt?.seconds ?: 0L }
+            }
+
     suspend fun registerRole(
         role: SelectableRole,
         displayName: String,
@@ -365,6 +373,43 @@ class AccountRepository(
                 .update(
                     mapOf(
                         "allowPayAfterDelivery" to allowed,
+                        "updatedAt" to FieldValue.serverTimestamp(),
+                    )
+                )
+                .await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun saveBuyerCompanyBankDetails(
+        bankName: String,
+        accountName: String,
+        accountNumber: String,
+        branch: String,
+    ): Result<Unit> {
+        val uid = auth.currentUser?.uid ?: "unauthenticated"
+        val path = "${FirestoreCollections.BUYER_PROFILES}/$uid"
+        return try {
+            val user = auth.currentUser ?: error("Please sign in first.")
+            val cleanBank = bankName.trim().take(100)
+            val cleanAcctName = accountName.trim().take(100)
+            val cleanAcctNum = accountNumber.trim().take(60)
+            val cleanBranch = branch.trim().take(80)
+            require(cleanBank.length >= 2 && cleanAcctNum.length >= 4) {
+                "Enter a valid bank name and account number."
+            }
+            db.collection(FirestoreCollections.BUYER_PROFILES).document(user.uid)
+                .update(
+                    mapOf(
+                        "companyBankName" to cleanBank,
+                        "companyBankAccountName" to cleanAcctName.ifBlank { user.displayName.orEmpty().ifBlank { "Company Account" } },
+                        "companyBankAccountNumber" to cleanAcctNum,
+                        "companyBankBranch" to cleanBranch.ifBlank { "Main Branch" },
                         "updatedAt" to FieldValue.serverTimestamp(),
                     )
                 )

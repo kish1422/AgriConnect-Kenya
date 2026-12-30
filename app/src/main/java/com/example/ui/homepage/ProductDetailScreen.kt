@@ -79,6 +79,7 @@ fun ProductDetailScreen(
     onDismissFeedback: () -> Unit = {},
     onToggleFavorite: (String) -> Unit,
     onAddToCart: (PublicProductListing, Int) -> Unit,
+    onOrderNow: ((PublicProductListing, Int) -> Unit)? = null,
     onOpenRelated: (PublicProductListing) -> Unit,
     onOpenCart: () -> Unit,
     onBack: () -> Unit,
@@ -276,15 +277,46 @@ fun ProductDetailScreen(
                                     )
                                 }
                                 Surface(
-                                    color = MaterialTheme.colorScheme.surfaceContainer,
+                                    color = if (listing.farmerCoversDelivery) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceContainer,
                                     shape = RoundedCornerShape(8.dp),
                                 ) {
                                     Text(
-                                        text = stringResource(R.string.product_available_to_order),
+                                        text = if (listing.farmerCoversDelivery) "Farmer Covers Delivery" else "Buyer Pays Delivery",
                                         style = MaterialTheme.typography.labelMedium,
                                         color = MaterialTheme.colorScheme.primary,
                                         modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
                                     )
+                                }
+                            }
+
+                            if (!listing.farmName.isNullOrBlank() || listing.availableQuantity > 0.0) {
+                                Surface(
+                                    color = MaterialTheme.colorScheme.surfaceContainerLow,
+                                    shape = RoundedCornerShape(10.dp),
+                                    modifier = Modifier.fillMaxWidth(),
+                                ) {
+                                    Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                        Text(
+                                            text = "Farm: ${listing.farmName ?: "AgriConnect Kenya Hub"}${listing.farmerCounty?.let { " • $it County" }.orEmpty()}",
+                                            style = MaterialTheme.typography.labelLarge,
+                                        )
+                                        if (listing.availableQuantity > 0.0) {
+                                            Text(
+                                                text = "Available Stock: ${KenyaFormatters.formatQuantity(listing.availableQuantity)} ${listing.unit}",
+                                                style = MaterialTheme.typography.bodySmall,
+                                                color = MaterialTheme.colorScheme.primary,
+                                            )
+                                        }
+                                        Text(
+                                            text = if (listing.farmerCoversDelivery) {
+                                                "Delivery: Free — seller caters for transport."
+                                            } else {
+                                                "Delivery: Calculated automatically by distance & weight at checkout (from KSh 100 per ≤2.5 km / ≤90 kg with 5% bulk discounts)."
+                                            },
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        )
+                                    }
                                 }
                             }
 
@@ -345,6 +377,19 @@ fun ProductDetailScreen(
                                             Icon(Icons.Rounded.ShoppingCart, contentDescription = null, modifier = Modifier.size(18.dp))
                                             Spacer(Modifier.width(8.dp))
                                             Text("${stringResource(R.string.action_add_to_cart)} • KSh ${KenyaFormatters.formatWholeKsh(listing.approvedPriceKsh * qty)}")
+                                        }
+                                    }
+                                    if (onOrderNow != null) {
+                                        androidx.compose.material3.OutlinedButton(
+                                            onClick = { onOrderNow(listing, qty) },
+                                            enabled = (qtyText.toIntOrNull() ?: 0) > 0,
+                                            shape = MaterialTheme.shapes.small,
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .heightIn(min = 50.dp)
+                                                .testTag("product_detail_order_now_button"),
+                                        ) {
+                                            Text("Order Now (Direct Checkout) • KSh ${KenyaFormatters.formatWholeKsh(listing.approvedPriceKsh * qty)}")
                                         }
                                     }
                                 }

@@ -99,6 +99,10 @@ data class BuyerProfileDoc(
     val county: String = "",
     val emailVerified: Boolean = false,
     val allowPayAfterDelivery: Boolean = false,
+    val companyBankName: String? = null,
+    val companyBankAccountName: String? = null,
+    val companyBankAccountNumber: String? = null,
+    val companyBankBranch: String? = null,
     @ServerTimestamp val createdAt: Timestamp? = null,
     @ServerTimestamp val updatedAt: Timestamp? = null,
 ) {

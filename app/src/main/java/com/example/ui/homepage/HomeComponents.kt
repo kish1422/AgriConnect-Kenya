@@ -718,6 +718,8 @@ fun ProductListingCard(
     onClick: () -> Unit,
     isFavorite: Boolean = false,
     onToggleFavorite: (() -> Unit)? = null,
+    onOrderNow: (() -> Unit)? = null,
+    onAddToCart: (() -> Unit)? = null,
     modifier: Modifier = Modifier,
 ) {
     Card(
@@ -881,48 +883,101 @@ fun ProductListingCard(
                     }
 
                     Surface(
-                        color = MaterialTheme.colorScheme.surfaceContainer,
+                        color = if (listing.farmerCoversDelivery) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceContainer,
                         shape = RoundedCornerShape(8.dp),
                     ) {
                         Text(
-                            text = stringResource(R.string.product_available_to_order),
-                            style = MaterialTheme.typography.labelMedium,
+                            text = if (listing.farmerCoversDelivery) "Free Delivery" else "Delivery Calc.",
+                            style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.primary,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
                         )
                     }
                 }
 
-                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
+                // Farm provenance + Available quantity
+                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    val farmLabel = buildString {
+                        append(listing.farmName?.takeIf { it.isNotBlank() } ?: stringResource(R.string.product_sold_by))
+                        if (!listing.farmerCounty.isNullOrBlank()) append(" • ${listing.farmerCounty}")
+                    }
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(5.dp),
+                        horizontalArrangement = Arrangement.spacedBy(4.dp),
                     ) {
                         Icon(
                             imageVector = Icons.Rounded.VerifiedUser,
                             contentDescription = null,
-                            tint = MaterialTheme.colorScheme.secondary,
-                            modifier = Modifier.size(15.dp),
+                            tint = if (listing.verificationStatus == "VERIFIED") MaterialTheme.colorScheme.secondary else MaterialTheme.colorScheme.tertiary,
+                            modifier = Modifier.size(14.dp),
                         )
                         Text(
-                            text = stringResource(R.string.product_sold_by),
+                            text = farmLabel,
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
                         )
                     }
-                    Text(
-                        text = stringResource(R.string.action_view_details),
-                        style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
-                        color = MaterialTheme.colorScheme.primary,
-                    )
+                    if (listing.availableQuantity > 0.0) {
+                        Text(
+                            text = "Available: ${KenyaFormatters.formatQuantity(listing.availableQuantity)} ${listing.unit}",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.primary,
+                        )
+                    }
+                }
+
+                if (onOrderNow != null || onAddToCart != null) {
+                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        if (onOrderNow != null) {
+                            androidx.compose.material3.Button(
+                                onClick = onOrderNow,
+                                shape = MaterialTheme.shapes.small,
+                                contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 8.dp, vertical = 0.dp),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .heightIn(min = 48.dp)
+                                    .testTag("order_now_btn_${listing.id}"),
+                            ) {
+                                Text("Order Now", style = MaterialTheme.typography.labelMedium, maxLines = 1)
+                            }
+                        }
+                        if (onAddToCart != null) {
+                            androidx.compose.material3.OutlinedButton(
+                                onClick = onAddToCart,
+                                shape = MaterialTheme.shapes.small,
+                                contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 8.dp, vertical = 0.dp),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .heightIn(min = 48.dp)
+                                    .testTag("add_to_cart_btn_${listing.id}"),
+                            ) {
+                                Text("Add to Cart", style = MaterialTheme.typography.labelMedium, maxLines = 1)
+                            }
+                        }
+                    }
+                } else {
+                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(
+                            text = if (listing.verificationStatus == "VERIFIED") "Verified" else "Pending Verify",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.secondary,
+                        )
+                        Text(
+                            text = stringResource(R.string.action_view_details),
+                            style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+                            color = MaterialTheme.colorScheme.primary,
+                        )
+                    }
                 }
             }
         }

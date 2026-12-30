@@ -54,10 +54,12 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import com.example.R
 import com.example.data.firestore.CartItem
+import com.example.data.firestore.ChequeBankDetailsDoc
 import com.example.data.firestore.CompanyPaymentConfigDoc
 import com.example.data.firestore.DeliveryMethod
 import com.example.data.firestore.PaymentChannel
 import com.example.data.firestore.PaymentPlan
+import com.example.domain.delivery.DeliveryCalculator
 import com.example.domain.payment.PaymentMath
 import com.example.domain.util.KenyaFormatters
 import com.example.ui.account.CountyDropdownField
@@ -76,6 +78,11 @@ fun CartCheckoutScreen(
     cartTotalKsh: Int,
     paymentConfig: CompanyPaymentConfigDoc = CompanyPaymentConfigDoc(),
     allowPayAfterDelivery: Boolean = false,
+    defaultBuyerCounty: String = "Nairobi",
+    defaultBankName: String = "",
+    defaultBankAccountName: String = "",
+    defaultBankAccountNumber: String = "",
+    defaultBankBranch: String = "",
     isSignedIn: Boolean,
     defaultBuyerName: String,
     isPlacingOrder: Boolean,
@@ -93,6 +100,7 @@ fun CartCheckoutScreen(
         notes: String,
         paymentPlan: PaymentPlan,
         paymentChannel: PaymentChannel,
+        chequeBankDetails: ChequeBankDetailsDoc?,
     ) -> Unit,
     onOpenAccount: () -> Unit,
     onBack: () -> Unit,
@@ -101,15 +109,25 @@ fun CartCheckoutScreen(
 
     var buyerName by remember(defaultBuyerName) { mutableStateOf(defaultBuyerName) }
     var address by remember { mutableStateOf("") }
-    var county by remember { mutableStateOf("Nairobi") }
+    var county by remember(defaultBuyerCounty) { mutableStateOf(defaultBuyerCounty.ifBlank { "Nairobi" }) }
     var phone by remember { mutableStateOf("") }
     var deliveryMethod by remember { mutableStateOf(DeliveryMethod.DELIVERY) }
     var notes by remember { mutableStateOf("") }
     var paymentPlan by remember { mutableStateOf(PaymentPlan.FULL) }
     var paymentChannel by remember { mutableStateOf(PaymentChannel.MPESA_PAYBILL) }
-    val depositDueKsh = remember(cartTotalKsh, paymentConfig.defaultDepositPercent) {
-        if (cartTotalKsh > 0) {
-            PaymentMath.calculateDepositRequiredKsh(cartTotalKsh.toLong(), paymentConfig.defaultDepositPercent.coerceIn(1.0, 99.0))
+    var bankName by remember(defaultBankName) { mutableStateOf(defaultBankName) }
+    var bankAcctName by remember(defaultBankAccountName) { mutableStateOf(defaultBankAccountName) }
+    var bankAcctNum by remember(defaultBankAccountNumber) { mutableStateOf(defaultBankAccountNumber) }
+    var bankBranch by remember(defaultBankBranch) { mutableStateOf(defaultBankBranch) }
+
+    val deliverySummary = remember(cartItems, county) {
+        DeliveryCalculator.calculateCartDelivery(cartItems, county)
+    }
+    val effectiveDeliveryFee = if (deliveryMethod == DeliveryMethod.PICKUP) 0L else deliverySummary.totalBuyerDeliveryFeeKsh
+    val grandTotalKsh = deliverySummary.itemsSubtotalKsh + effectiveDeliveryFee
+    val depositDueKsh = remember(grandTotalKsh, paymentConfig.defaultDepositPercent) {
+        if (grandTotalKsh > 0L) {
+            PaymentMath.calculateDepositRequiredKsh(grandTotalKsh, paymentConfig.defaultDepositPercent.coerceIn(1.0, 99.0))
         } else 0L
     }
 
@@ -312,13 +330,65 @@ fun CartCheckoutScreen(
                                 }
                             }
                             HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                            // Per-farmer automated delivery fee breakdown
+                            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                Text(
+                                    text = "Automated Delivery Estimate (to $county)",
+                                    style = MaterialTheme.typography.labelLarge,
+                                    color = MaterialTheme.colorScheme.primary,
+                                )
+                                deliverySummary.groups.forEach { grp ->
+                                    val feeLabel = when {
+                                        deliveryMethod == DeliveryMethod.PICKUP -> "KSh 0 (Pickup)"
+                                        grp.farmerCoversDelivery -> "KSh 0 (Paid by farmer)"
+                                        else -> "KSh ${KenyaFormatters.formatWholeKsh(grp.buyerDeliveryFeeKsh.toInt())}"
+                                    }
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                    ) {
+                                        Column(modifier = Modifier.weight(1f)) {
+                                            Text(
+                                                text = "${grp.farmName} (${grp.originCounty})",
+                                                style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.SemiBold),
+                                            )
+                                            Text(
+                                                text = "~${grp.distanceKm} km • ${grp.totalWeightKg} kg" +
+                                                    if (grp.bulkDiscountPercent > 0) " • -${grp.bulkDiscountPercent}% bulk discount" else "",
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            )
+                                        }
+                                        Text(
+                                            text = feeLabel,
+                                            style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.Bold),
+                                            color = if (grp.farmerCoversDelivery || deliveryMethod == DeliveryMethod.PICKUP) FreshGreen else MaterialTheme.colorScheme.primary,
+                                        )
+                                    }
+                                }
+                            }
+                            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
                                 horizontalArrangement = Arrangement.SpaceBetween,
                             ) {
-                                Text("Order Total", style = MaterialTheme.typography.titleMedium)
+                                Text("Produce Subtotal", style = MaterialTheme.typography.bodyMedium)
+                                Text("KSh ${KenyaFormatters.formatWholeKsh(deliverySummary.itemsSubtotalKsh.toInt())}", style = MaterialTheme.typography.bodyMedium)
+                            }
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                            ) {
+                                Text("Gross Delivery Fee", style = MaterialTheme.typography.bodyMedium)
+                                Text("KSh ${KenyaFormatters.formatWholeKsh(effectiveDeliveryFee.toInt())}", style = MaterialTheme.typography.bodyMedium)
+                            }
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                            ) {
+                                Text("Grand Total", style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold))
                                 Text(
-                                    "KSh ${KenyaFormatters.formatWholeKsh(cartTotalKsh)}",
+                                    "KSh ${KenyaFormatters.formatWholeKsh(grandTotalKsh.toInt())}",
                                     style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold),
                                     color = MaterialTheme.colorScheme.primary,
                                 )
@@ -480,15 +550,52 @@ fun CartCheckoutScreen(
                                 }
 
                                 val channelInstructions = if (paymentChannel == PaymentChannel.MPESA_PAYBILL) {
-                                    "M-Pesa Paybill: ${paymentConfig.paybillNumber} (${paymentConfig.paybillAccountName}) • Account Ref: your unique Order ID (shown immediately after placing order)."
+                                    "M-Pesa Paybill: ${paymentConfig.paybillNumber} (${paymentConfig.paybillAccountName}) • Account Ref: your unique Order ID. You can also forward your M-Pesa confirmation SMS inside Buyer Portal if auto-confirm fails."
                                 } else {
-                                    "Bank Transfer: ${paymentConfig.bankName} • Acc: ${paymentConfig.bankAccountNumber} (${paymentConfig.bankAccountName}, ${paymentConfig.bankBranch}) • Ref: your Order ID."
+                                    "Bank / Company Cheque: ${paymentConfig.bankName} • Acc: ${paymentConfig.bankAccountNumber} (${paymentConfig.bankAccountName}, ${paymentConfig.bankBranch}) • Ref: your Order ID."
                                 }
                                 Text(
                                     text = channelInstructions,
                                     style = MaterialTheme.typography.bodySmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 )
+
+                                if (paymentChannel == PaymentChannel.BANK_TRANSFER) {
+                                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                                    Text(
+                                        text = "Company Cheque / Issuing Bank Account Details (Optional)",
+                                        style = MaterialTheme.typography.labelLarge,
+                                        color = MaterialTheme.colorScheme.primary,
+                                    )
+                                    OutlinedTextField(
+                                        value = bankName,
+                                        onValueChange = { bankName = it },
+                                        label = { Text("Your Bank Name (e.g. KCB, Equity)") },
+                                        singleLine = true,
+                                        modifier = Modifier.fillMaxWidth(),
+                                    )
+                                    OutlinedTextField(
+                                        value = bankAcctName,
+                                        onValueChange = { bankAcctName = it },
+                                        label = { Text("Account Name") },
+                                        singleLine = true,
+                                        modifier = Modifier.fillMaxWidth(),
+                                    )
+                                    OutlinedTextField(
+                                        value = bankAcctNum,
+                                        onValueChange = { bankAcctNum = it },
+                                        label = { Text("Account Number") },
+                                        singleLine = true,
+                                        modifier = Modifier.fillMaxWidth(),
+                                    )
+                                    OutlinedTextField(
+                                        value = bankBranch,
+                                        onValueChange = { bankBranch = it },
+                                        label = { Text("Branch") },
+                                        singleLine = true,
+                                        modifier = Modifier.fillMaxWidth(),
+                                    )
+                                }
                             }
                         }
 
@@ -503,7 +610,15 @@ fun CartCheckoutScreen(
 
                         Button(
                             onClick = {
-                                onPlaceOrder(buyerName, address, county, phone, deliveryMethod, notes, paymentPlan, paymentChannel)
+                                val cheque = if (paymentChannel == PaymentChannel.BANK_TRANSFER && bankAcctNum.isNotBlank()) {
+                                    ChequeBankDetailsDoc(
+                                        bankName = bankName,
+                                        accountName = bankAcctName,
+                                        accountNumber = bankAcctNum,
+                                        branch = bankBranch,
+                                    )
+                                } else null
+                                onPlaceOrder(buyerName, address, county, phone, deliveryMethod, notes, paymentPlan, paymentChannel, cheque)
                             },
                             enabled = !isPlacingOrder,
                             shape = MaterialTheme.shapes.small,
@@ -520,7 +635,7 @@ fun CartCheckoutScreen(
                                 )
                             } else {
                                 Text(
-                                    "${stringResource(R.string.action_place_order)} • KSh ${KenyaFormatters.formatWholeKsh(cartTotalKsh)}",
+                                    "${stringResource(R.string.action_place_order)} • KSh ${KenyaFormatters.formatWholeKsh(grandTotalKsh.toInt())}",
                                     style = MaterialTheme.typography.labelLarge,
                                 )
                             }

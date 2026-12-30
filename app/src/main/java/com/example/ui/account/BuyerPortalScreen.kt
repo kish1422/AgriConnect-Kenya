@@ -57,7 +57,10 @@ import com.example.data.firestore.BuyerProfileDoc
 import com.example.data.firestore.CompanyPaymentConfigDoc
 import com.example.data.firestore.ComplaintCategory
 import com.example.data.firestore.CreditNoteDoc
+import com.example.data.firestore.FarmerOrderAllocationDoc
 import com.example.data.firestore.FiscalInvoiceDoc
+import com.example.data.firestore.PaymentClaimChannel
+import com.example.data.firestore.PaymentClaimDoc
 import com.example.data.firestore.PaymentReceiptDoc
 import com.example.data.firestore.PaymentTransactionDoc
 import com.example.domain.model.BuyerType
@@ -87,6 +90,8 @@ fun BuyerPortalScreen(
     receipts: List<PaymentReceiptDoc> = emptyList(),
     creditNotes: List<CreditNoteDoc> = emptyList(),
     paymentTransactions: List<PaymentTransactionDoc> = emptyList(),
+    buyerAllocations: List<FarmerOrderAllocationDoc> = emptyList(),
+    buyerPaymentClaims: List<PaymentClaimDoc> = emptyList(),
     initialTab: Int = 0,
     isBusy: Boolean,
     feedback: AccountActionFeedback?,
@@ -98,6 +103,19 @@ fun BuyerPortalScreen(
         phone: String,
         county: String,
     ) -> Unit,
+    onSaveCompanyBankDetails: (bankName: String, accountName: String, accountNumber: String, branch: String) -> Unit = { _, _, _, _ -> },
+    onSubmitPaymentClaim: (
+        orderId: String,
+        buyerName: String,
+        channel: PaymentClaimChannel,
+        amountKsh: Long,
+        mpesaMsg: String?,
+        chequeNum: String?,
+        bankName: String?,
+        acctNum: String?,
+        branch: String?,
+    ) -> Unit = { _, _, _, _, _, _, _, _, _ -> },
+    onCancelRefusedAllocation: (FarmerOrderAllocationDoc) -> Unit = {},
     onRequestStkSandbox: (BuyerOrderDoc, String, Long) -> Unit = { _, _, _ -> },
     onSendVerificationEmail: () -> Unit = {},
     onFileComplaint: (orderId: String, category: ComplaintCategory, description: String) -> Unit,
@@ -107,6 +125,7 @@ fun BuyerPortalScreen(
     onSignOut: () -> Unit,
 ) {
     var selectedTab by remember(initialTab) { mutableIntStateOf(initialTab) }
+    var selectedOrderForDetail by remember { mutableStateOf<BuyerOrderDoc?>(null) }
     val unreadAlerts = notifications.count { !it.read }
     var fullName by remember(existingProfile?.userId, defaultDisplayName) {
         mutableStateOf(existingProfile?.fullName?.ifBlank { defaultDisplayName } ?: defaultDisplayName)
@@ -230,6 +249,7 @@ fun BuyerPortalScreen(
                         isBusy = isBusy,
                         onRequestStkSandbox = onRequestStkSandbox,
                         onOpenDocuments = { selectedTab = 2 },
+                        onOrderClick = { selectedOrderForDetail = it },
                         onFileComplaint = onFileComplaint,
                     )
                 } else if (selectedTab == 2) {
@@ -376,6 +396,12 @@ fun BuyerPortalScreen(
                     }
                 }
 
+                BuyerCompanyBankDetailsCard(
+                    profile = existingProfile,
+                    isBusy = isBusy,
+                    onSave = onSaveCompanyBankDetails,
+                )
+
                 OutlinedButton(
                     onClick = onBackHome,
                     shape = MaterialTheme.shapes.small,
@@ -393,5 +419,35 @@ fun BuyerPortalScreen(
                 Spacer(Modifier.height(12.dp))
             }
         }
+    }
+
+    val activeDetailOrder = selectedOrderForDetail?.let { prev ->
+        orders.firstOrNull { it.orderId == prev.orderId } ?: prev
+    }
+    if (activeDetailOrder != null) {
+        BuyerOrderDetailDialog(
+            order = activeDetailOrder,
+            allocations = buyerAllocations,
+            receipts = receipts,
+            claims = buyerPaymentClaims,
+            paymentConfig = paymentConfig,
+            buyerProfile = existingProfile,
+            isBusy = isBusy,
+            onSubmitClaim = { orderId, channel, amountKsh, mpesaMsg, chequeNum, bankName, acctNum, branch ->
+                onSubmitPaymentClaim(
+                    orderId,
+                    existingProfile?.fullName?.ifBlank { defaultDisplayName } ?: defaultDisplayName,
+                    channel,
+                    amountKsh,
+                    mpesaMsg,
+                    chequeNum,
+                    bankName,
+                    acctNum,
+                    branch,
+                )
+            },
+            onCancelRefusedAllocation = onCancelRefusedAllocation,
+            onDismiss = { selectedOrderForDetail = null },
+        )
     }
 }

@@ -107,6 +107,7 @@ fun AdminStockPricingContent(
         onSuccess: () -> Unit,
     ) -> Unit = { _, _, _, _, _, _, _, _, _, _, _, _, _, _, _ -> },
     onDeleteManagedProduct: (listingId: String, name: String) -> Unit = { _, _ -> },
+    onSetProductVerificationStatus: (listingId: String, name: String, newStatus: String, active: Boolean) -> Unit = { _, _, _, _ -> },
     onSaveDefaultMargin: (String) -> Unit,
     onSaveBatch: (
         existingBatch: AdminBatchDoc?,
@@ -314,6 +315,7 @@ fun AdminStockPricingContent(
             isBusy = isBusy,
             onSaveProduct = onSaveManagedProduct,
             onDeleteProduct = onDeleteManagedProduct,
+            onSetProductVerificationStatus = onSetProductVerificationStatus,
         )
 
         // Real internal stock vs open buyer order demand (SURPLUS / DEFICIT — hidden from customers!)

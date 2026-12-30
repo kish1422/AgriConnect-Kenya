@@ -16,6 +16,8 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.windowInsetsBottomHeight
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
@@ -82,6 +84,19 @@ fun HomeScreen(
                 onCartClick = onOpenCart,
                 onAccountClick = onOpenAccount,
                 onPrivacyClick = viewModel::openPrivacySheet,
+            )
+        },
+        floatingActionButton = {
+            androidx.compose.material3.ExtendedFloatingActionButton(
+                onClick = viewModel::openOrderBotSheet,
+                icon = {
+                    androidx.compose.material3.Icon(
+                        imageVector = androidx.compose.material.icons.Icons.Rounded.AutoAwesome,
+                        contentDescription = "Open Order Bot",
+                    )
+                },
+                text = { androidx.compose.material3.Text("Order Bot") },
+                modifier = Modifier.testTag("open_order_bot_fab"),
             )
         },
     ) { innerPadding ->
@@ -231,6 +246,13 @@ fun HomeScreen(
                                                 listing = listing,
                                                 isFavorite = listing.id in uiState.favoriteIds,
                                                 onToggleFavorite = { viewModel.toggleFavorite(listing.id) },
+                                                onOrderNow = {
+                                                    viewModel.addToCart(listing, 1)
+                                                    onOpenCart()
+                                                },
+                                                onAddToCart = {
+                                                    viewModel.addToCart(listing, 1)
+                                                },
                                                 onClick = { onOpenProductPage(listing) },
                                                 modifier = Modifier.weight(1f),
                                             )
@@ -353,6 +375,16 @@ fun HomeScreen(
             onDismiss = viewModel::dismissSheet,
         )
         is HomeSheet.PrivacyModel -> PrivacyModelSheet(
+            onDismiss = viewModel::dismissSheet,
+        )
+        is HomeSheet.OrderBot -> OrderBotSheet(
+            listings = uiState.allListings,
+            defaultCounty = uiState.buyerCounty,
+            onAddItemsToCart = { items ->
+                items.forEach { (listing, qty) -> viewModel.addToCart(listing, qty) }
+                viewModel.dismissSheet()
+                onOpenCart()
+            },
             onDismiss = viewModel::dismissSheet,
         )
     }

@@ -20,4 +20,10 @@ data class PublicProductListing(
     @param:DrawableRes val imageResId: Int? = null,
     val imageDataUrl: String? = null,
     val shortDescription: String,
+    val farmerUid: String? = null,
+    val farmName: String? = null,
+    val farmerCounty: String? = null,
+    val farmerCoversDelivery: Boolean = false,
+    val verificationStatus: String = "VERIFIED",
+    val farmerListing: Boolean = false,
 )

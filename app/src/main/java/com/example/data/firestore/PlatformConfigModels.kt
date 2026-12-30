@@ -5,6 +5,7 @@ import com.google.firebase.firestore.IgnoreExtraProperties
 @IgnoreExtraProperties
 data class PlatformConfigDoc(
     val liveModeEnabled: Boolean = true,
+    val smsNotificationsEnabled: Boolean = false,
     val vaultEndpointUrl: String = "",
     val updatedAtMillis: Long = 0L,
     val updatedByUid: String = "",

@@ -33,6 +33,11 @@ import {
   calculateProductPricing,
   orderStatusLabel,
 } from "./constants.js";
+import {
+  calculateCartDelivery,
+  extractMpesaCode,
+  PLATFORM_COMMISSION_PERCENT,
+} from "./delivery.js";
 
 const googleProvider = new GoogleAuthProvider();
 googleProvider.setCustomParameters({ prompt: "select_account" });
@@ -235,6 +240,17 @@ export async function saveBuyerProfile(user, existing, data) {
   }
 }
 
+export async function saveBuyerCompanyBankDetails(user, data) {
+  if (!user) throw new Error("Please sign in first.");
+  await updateDoc(doc(db, COLLECTIONS.BUYER_PROFILES, user.uid), {
+    companyBankName: String(data.bankName || "").trim().slice(0, 100),
+    companyBankAccountName: String(data.accountName || "").trim().slice(0, 120),
+    companyBankAccountNumber: String(data.accountNumber || "").trim().slice(0, 60),
+    companyBankBranch: String(data.branch || "").trim().slice(0, 100),
+    updatedAt: serverTimestamp(),
+  });
+}
+
 export async function placeOrderAtomic({
   user,
   buyerName,
@@ -246,6 +262,8 @@ export async function placeOrderAtomic({
   deliveryNotes,
   paymentPlan = "FULL",
   paymentChannel = "MPESA_PAYBILL",
+  chequeBankDetails = null,
+  smsNotificationsEnabled = false,
 }) {
   if (!user) throw new Error("Sign in as a Buyer to place an order.");
   if (!cartItems?.length) throw new Error("Your cart is empty.");
@@ -255,6 +273,9 @@ export async function placeOrderAtomic({
   if (!phoneE164) throw new Error("Enter a valid Kenyan phone number (07XX, 01XX, or +254...).");
   const orderId = generateOrderId();
 
+  let createdGroups = [];
+  let createdOrderItems = [];
+
   await runTransaction(db, async (tx) => {
     const snaps = [];
     for (const item of cartItems) {
@@ -262,7 +283,7 @@ export async function placeOrderAtomic({
       snaps.push({ item, snap });
     }
     const orderItems = [];
-    let totalKsh = 0;
+    const deliveryCalcItems = [];
 
     for (const { item, snap } of snaps) {
       if (!snap.exists()) {
@@ -274,9 +295,8 @@ export async function placeOrderAtomic({
       }
       const unitPrice = Math.round(Number(data.approvedPriceKsh || 0));
       if (unitPrice <= 0) throw new Error(`Price unavailable for ${item.listing.name}.`);
-      const qty = Math.max(1, Math.round(Number(item.quantity || 1)));
-      const lineTotal = unitPrice * qty;
-      totalKsh += lineTotal;
+      const qty = Math.max(1, Number(item.quantity || 1));
+      const lineTotal = Math.round(unitPrice * qty);
       orderItems.push({
         listingId: item.listing.id,
         name: data.name || item.listing.name,
@@ -285,15 +305,59 @@ export async function placeOrderAtomic({
         quantity: qty,
         unitPriceKsh: unitPrice,
         lineTotalKsh: lineTotal,
+        farmerUid: data.farmerUid || null,
+        farmName: data.farmName || "AgriConnect Kenya Hub",
+        farmerCounty: data.farmerCounty || "Nairobi",
+        farmerCoversDelivery: Boolean(data.farmerCoversDelivery),
+      });
+      deliveryCalcItems.push({
+        listingId: item.listing.id,
+        name: data.name || item.listing.name,
+        unit: data.unit || item.listing.unit,
+        quantity: qty,
+        unitPriceKsh: unitPrice,
+        farmerUid: data.farmerUid || null,
+        farmName: data.farmName || "AgriConnect Kenya Hub",
+        farmerCounty: data.farmerCounty || "Nairobi",
+        farmerCoversDelivery: Boolean(data.farmerCoversDelivery),
       });
     }
 
-    tx.set(doc(db, COLLECTIONS.BUYER_ORDERS, orderId), {
+    const delivery = calculateCartDelivery(deliveryCalcItems, deliveryCounty);
+    const farmerUids = Array.from(new Set(orderItems.map((i) => i.farmerUid).filter(Boolean)));
+    const allAccepted = farmerUids.length === 0;
+    const depositRequired = paymentPlan === "DEPOSIT" ? Math.ceil(delivery.grandTotalKsh * 0.5) : 0;
+
+    createdGroups = delivery.groups;
+    createdOrderItems = orderItems;
+
+    const orderPayload = {
       orderId,
       buyerUid: user.uid,
       buyerName: String(buyerName || user.displayName || "AgriConnect Buyer").trim().slice(0, 100),
       items: orderItems,
-      totalKsh,
+      itemsSubtotalKsh: delivery.itemsSubtotalKsh,
+      deliveryFeeKsh: delivery.totalBuyerDeliveryFeeKsh,
+      deliveryBreakdown: delivery.groups.map((g) => ({
+        farmerKey: g.farmerKey,
+        farmName: g.farmName,
+        originCounty: g.originCounty,
+        distanceKm: g.distanceKm,
+        totalWeightKg: g.totalWeightKg,
+        loadUnits: g.loadUnits,
+        bulkDiscountPercent: g.bulkDiscountPercent,
+        farmerCoversDelivery: g.farmerCoversDelivery,
+        buyerDeliveryFeeKsh: g.buyerDeliveryFeeKsh,
+        itemsSubtotalKsh: g.itemsSubtotalKsh,
+      })),
+      totalKsh: delivery.grandTotalKsh,
+      paidAmountKsh: 0,
+      balanceDueKsh: delivery.grandTotalKsh,
+      depositRequiredKsh: depositRequired,
+      farmerUids,
+      allFarmersAccepted: allAccepted,
+      hasFarmerRefusal: false,
+      commissionTotalKsh: delivery.totalCommissionKsh,
       deliveryAddress: cleanAddress.slice(0, 300),
       deliveryCounty,
       deliveryPhoneE164: phoneE164,
@@ -306,15 +370,106 @@ export async function placeOrderAtomic({
       statusHistory: [
         {
           status: "ORDER_PLACED",
-          note: "Order placed via web",
+          note: "Order placed via web with automated delivery calculation",
           changedAtMillis: Date.now(),
         },
       ],
       stockRestored: false,
       createdAt: serverTimestamp(),
       updatedAt: serverTimestamp(),
-    });
+    };
+    if (chequeBankDetails && chequeBankDetails.accountNumber) {
+      orderPayload.chequeBankDetails = {
+        bankName: String(chequeBankDetails.bankName || "").trim().slice(0, 100),
+        accountName: String(chequeBankDetails.accountName || "").trim().slice(0, 120),
+        accountNumber: String(chequeBankDetails.accountNumber || "").trim().slice(0, 60),
+        branch: String(chequeBankDetails.branch || "").trim().slice(0, 100),
+      };
+    }
+
+    tx.set(doc(db, COLLECTIONS.BUYER_ORDERS, orderId), orderPayload);
   });
+
+  // Create per-farmer allocations (ONLY each farmer's items — zero buyer PII!)
+  for (const group of createdGroups) {
+    if (!group.farmerUid) continue;
+    const allocId = `${orderId}_${group.farmerUid}`;
+    const allocItems = createdOrderItems
+      .filter((i) => i.farmerUid === group.farmerUid)
+      .map((i) => ({
+        listingId: i.listingId,
+        name: i.name,
+        grade: i.grade,
+        unit: i.unit,
+        quantity: i.quantity,
+        unitPriceKsh: i.unitPriceKsh,
+        lineTotalKsh: i.lineTotalKsh,
+      }));
+    await setDoc(doc(db, COLLECTIONS.FARMER_ORDER_ALLOCATIONS, allocId), {
+      id: allocId,
+      orderId,
+      buyerUid: user.uid,
+      farmerUid: group.farmerUid,
+      farmName: group.farmName,
+      originCounty: group.originCounty,
+      deliveryCounty,
+      distanceKm: group.distanceKm,
+      totalWeightKg: group.totalWeightKg,
+      farmerCoversDelivery: group.farmerCoversDelivery,
+      deliveryFeeKsh: group.buyerDeliveryFeeKsh,
+      items: allocItems,
+      grossAmountKsh: group.itemsSubtotalKsh,
+      commissionRatePercent: PLATFORM_COMMISSION_PERCENT,
+      commissionAmountKsh: group.commissionKsh,
+      netFarmerPayoutKsh: group.netFarmerPayoutKsh,
+      status: "PENDING_ACCEPTANCE",
+      payoutStatus: "UNPAID",
+      invoiceIssued: false,
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    }).catch(() => {});
+
+    // Queue Email first; SMS ONLY if Super Admin switched it ON
+    const itemSummary = allocItems.map((i) => `${i.quantity} ${i.unit} ${i.name}`).join(", ");
+    await addDoc(collection(db, COLLECTIONS.NOTIFICATION_OUTBOX), {
+      recipientUid: group.farmerUid,
+      createdByUid: user.uid,
+      recipientRole: "FARMER",
+      orderId,
+      channel: "EMAIL",
+      subject: `New Order ${orderId} for ${group.farmName}`,
+      body: `Items: ${itemSummary}. Delivery: ${group.farmerCoversDelivery ? "Farmer covers" : "Buyer pays"}. Gross: KSh ${group.itemsSubtotalKsh}, 5% commission: KSh ${group.commissionKsh}, Net owed: KSh ${group.netFarmerPayoutKsh}.`,
+      status: "QUEUED",
+      createdAt: serverTimestamp(),
+    }).catch(() => {});
+
+    if (smsNotificationsEnabled) {
+      await addDoc(collection(db, COLLECTIONS.NOTIFICATION_OUTBOX), {
+        recipientUid: group.farmerUid,
+        createdByUid: user.uid,
+        recipientRole: "FARMER",
+        orderId,
+        channel: "SMS",
+        subject: `Order ${orderId}`,
+        body: `AgriConnect: New order ${orderId} (${itemSummary}). Net after 5%: KSh ${group.netFarmerPayoutKsh}. Open app to accept.`,
+        status: "QUEUED",
+        createdAt: serverTimestamp(),
+      }).catch(() => {});
+    }
+  }
+
+  // Notify admin outbox
+  await addDoc(collection(db, COLLECTIONS.NOTIFICATION_OUTBOX), {
+    recipientUid: "admin",
+    createdByUid: user.uid,
+    recipientRole: "ADMIN",
+    orderId,
+    channel: "EMAIL",
+    subject: `New Buyer Order ${orderId}`,
+    body: `${buyerName} placed order ${orderId} to ${deliveryCounty} (${createdOrderItems.length} item(s)).`,
+    status: "QUEUED",
+    createdAt: serverTimestamp(),
+  }).catch(() => {});
 
   return orderId;
 }
@@ -440,6 +595,98 @@ export async function submitFarmerProduce(user, farmerName, data) {
   };
   if (cleanImg) payload.imageDataUrl = cleanImg;
   await addDoc(collection(db, COLLECTIONS.FARMER_SUBMISSIONS), payload);
+}
+
+export async function publishFarmerProduct(user, farmerProfile, data) {
+  if (!user) throw new Error("Sign in as an approved farmer.");
+  if (farmerProfile?.verificationStatus !== "APPROVED") {
+    throw new Error("Your farm account must be approved before publishing live.");
+  }
+  const cleanName = String(data.name || "").trim().slice(0, 80);
+  const cleanUnit = String(data.unit || "").trim().slice(0, 40);
+  const qty = Number(data.availableQuantity);
+  const price = Math.round(Number(data.priceKsh));
+  const cleanImg = String(data.imageDataUrl || "").trim();
+  if (cleanName.length < 2) throw new Error("Enter a product name (at least 2 characters).");
+  if (!cleanUnit) throw new Error("Enter a selling unit (e.g. kg, 90 kg bag).");
+  if (!Number.isFinite(qty) || qty <= 0) throw new Error("Enter an available quantity greater than 0.");
+  if (!Number.isFinite(price) || price <= 0) throw new Error("Enter a selling price greater than KSh 0.");
+  if (!/^data:image\/jpeg;base64,[A-Za-z0-9+/=]+$/.test(cleanImg) || cleanImg.length < 50) {
+    throw new Error("Product photo is mandatory. Please upload a clear picture of your produce.");
+  }
+  const slug = slugifyBatchKey(cleanName, data.grade || "A", cleanUnit);
+  const listingId = `farm-${slug.replace(/[^a-zA-Z0-9_-]/g, "_").slice(0, 38)}-${Date.now() % 100000}`;
+  await setDoc(doc(db, COLLECTIONS.PUBLIC_CATALOG, listingId), {
+    name: cleanName,
+    category: data.category || "VEGETABLES",
+    grade: data.grade || "A",
+    unit: cleanUnit,
+    approvedPriceKsh: price,
+    availableQuantity: qty,
+    shortDescription: String(data.shortDescription || "").trim().slice(0, 400) || `Fresh Grade ${data.grade || "A"} ${cleanName} from ${farmerProfile.farmName}.`,
+    active: true,
+    farmerUid: user.uid,
+    farmName: String(farmerProfile.farmName || "Verified Farm").trim().slice(0, 100),
+    farmerCounty: String(farmerProfile.county || "Nairobi").trim(),
+    farmerCoversDelivery: Boolean(data.farmerCoversDelivery),
+    farmerListing: true,
+    verificationStatus: "PENDING_VERIFICATION",
+    imageDataUrl: cleanImg,
+    publishedAt: serverTimestamp(),
+    updatedAt: serverTimestamp(),
+  });
+  return listingId;
+}
+
+export async function respondToAllocation(alloc, accept, refusalReason = "") {
+  const status = accept ? "ACCEPTED" : "REFUSED";
+  await updateDoc(doc(db, COLLECTIONS.FARMER_ORDER_ALLOCATIONS, alloc.id), {
+    status,
+    refusalReason: accept ? null : String(refusalReason || "Out of stock").trim().slice(0, 300),
+    respondedAtMillis: Date.now(),
+    invoiceIssued: Boolean(accept),
+    updatedAt: serverTimestamp(),
+  });
+  await addDoc(collection(db, COLLECTIONS.BUYER_NOTIFICATIONS), {
+    buyerUid: alloc.buyerUid,
+    orderId: alloc.orderId,
+    title: accept ? `${alloc.farmName} accepted your order` : `${alloc.farmName} declined your order`,
+    message: accept
+      ? `Order ${alloc.orderId} accepted by ${alloc.farmName}. Once all farmers accept, your invoice is ready.`
+      : `Order ${alloc.orderId}: ${alloc.farmName} declined (${refusalReason || "Out of stock"}). Open your order to remove or choose an alternative.`,
+    type: "ORDER_STATUS",
+    read: false,
+    createdAt: serverTimestamp(),
+  }).catch(() => {});
+}
+
+export async function cancelRefusedAllocation(alloc) {
+  await updateDoc(doc(db, COLLECTIONS.FARMER_ORDER_ALLOCATIONS, alloc.id), {
+    status: "BUYER_CANCELLED",
+    updatedAt: serverTimestamp(),
+  });
+}
+
+export async function submitPaymentClaim(user, data) {
+  if (!user) throw new Error("Sign in first.");
+  const extractedCode = data.channel === "MPESA_FORWARDED_SMS" ? extractMpesaCode(data.mpesaMessage) : null;
+  await addDoc(collection(db, COLLECTIONS.PAYMENT_CLAIMS), {
+    orderId: data.orderId,
+    buyerUid: user.uid,
+    buyerName: String(data.buyerName || user.displayName || "Buyer").trim().slice(0, 100),
+    channel: data.channel,
+    amountKsh: Math.max(1, Math.round(Number(data.amountKsh || 0))),
+    mpesaMessage: data.mpesaMessage ? String(data.mpesaMessage).trim().slice(0, 1000) : null,
+    extractedCode,
+    chequeNumber: data.chequeNumber ? String(data.chequeNumber).trim().slice(0, 80) : null,
+    bankName: data.bankName ? String(data.bankName).trim().slice(0, 100) : null,
+    bankAccountNumber: data.bankAccountNumber ? String(data.bankAccountNumber).trim().slice(0, 60) : null,
+    bankBranch: data.bankBranch ? String(data.bankBranch).trim().slice(0, 100) : null,
+    status: "PENDING_REVIEW",
+    createdAt: serverTimestamp(),
+    updatedAt: serverTimestamp(),
+  });
+  return extractedCode;
 }
 
 // ---------------- ADMIN & STAFF ----------------
@@ -639,6 +886,59 @@ export async function deleteManagedProduct(listingId) {
   }
 }
 
+export async function setProductVerificationStatus(listingId, newStatus, active) {
+  await updateDoc(doc(db, COLLECTIONS.PUBLIC_CATALOG, listingId), {
+    verificationStatus: newStatus,
+    active: Boolean(active),
+    updatedAt: serverTimestamp(),
+  });
+}
+
+export async function markAllocationPayoutPaid(alloc, payoutRef) {
+  await updateDoc(doc(db, COLLECTIONS.FARMER_ORDER_ALLOCATIONS, alloc.id), {
+    payoutStatus: "PAID",
+    payoutRef: String(payoutRef || "").trim().slice(0, 100),
+    updatedAt: serverTimestamp(),
+  });
+}
+
+export async function reviewPaymentClaim(adminUid, claim, confirm, note) {
+  await updateDoc(doc(db, COLLECTIONS.PAYMENT_CLAIMS, claim.id), {
+    status: confirm ? "CONFIRMED" : "REJECTED",
+    reviewNote: String(note || "").trim().slice(0, 300),
+    reviewedByUid: adminUid,
+    updatedAt: serverTimestamp(),
+  });
+  if (confirm) {
+    const orderRef = doc(db, COLLECTIONS.BUYER_ORDERS, claim.orderId);
+    const snap = await getDoc(orderRef);
+    if (snap.exists()) {
+      const o = snap.data();
+      const paid = Number(o.totalKsh || 0);
+      await updateDoc(orderRef, {
+        paymentStatus: "PAID",
+        paidAmountKsh: paid,
+        balanceDueKsh: 0,
+        paymentReference: claim.extractedCode || claim.chequeNumber || "CLAIM_CONFIRMED",
+        relabelNote: note || "Confirmed from payment claim",
+        updatedAt: serverTimestamp(),
+      });
+    }
+  }
+}
+
+export async function relabelOrderPaymentStatus(order, markAsPaid, reference, note) {
+  const total = Number(order.totalKsh || 0);
+  await updateDoc(doc(db, COLLECTIONS.BUYER_ORDERS, order.id), {
+    paymentStatus: markAsPaid ? "PAID" : "UNPAID",
+    paidAmountKsh: markAsPaid ? total : 0,
+    balanceDueKsh: markAsPaid ? 0 : total,
+    paymentReference: reference ? String(reference).trim().slice(0, 100) : order.paymentReference || null,
+    relabelNote: String(note || (markAsPaid ? "Manually marked Paid" : "Manually marked Unpaid")).trim().slice(0, 300),
+    updatedAt: serverTimestamp(),
+  });
+}
+
 export async function updateOrderStatus(order, newStatus, note = "") {
   const history = Array.isArray(order.statusHistory) ? [...order.statusHistory] : [];
   history.push({
@@ -753,6 +1053,34 @@ export async function setLiveMode(user, enabled) {
     summary: enabled
       ? "Super Admin switched platform to LIVE MODE."
       : "Super Admin switched platform to DEMO PREVIEW MODE.",
+    actorUid: user.uid,
+    actorEmail: user.email || "",
+    createdAtMillis: now,
+    createdAt: serverTimestamp(),
+  }).catch(() => {});
+}
+
+export async function setSmsNotificationsEnabled(user, enabled) {
+  if (!user) throw new Error("Please sign in as Super Admin.");
+  const now = Date.now();
+  await setDoc(
+    doc(db, COLLECTIONS.PLATFORM_CONFIG, "global"),
+    {
+      smsNotificationsEnabled: Boolean(enabled),
+      updatedAtMillis: now,
+      updatedByUid: user.uid,
+      updatedByEmail: user.email || "",
+      updatedAt: serverTimestamp(),
+    },
+    { merge: true }
+  );
+  await addDoc(collection(db, COLLECTIONS.ADMIN_AUDIT_LOGS), {
+    actionType: "SMS_TOGGLE_CHANGED",
+    entityType: "PLATFORM_CONFIG",
+    entityId: "global",
+    summary: enabled
+      ? "Super Admin enabled SMS order notifications."
+      : "Super Admin disabled SMS order notifications (email-first mode).",
     actorUid: user.uid,
     actorEmail: user.email || "",
     createdAtMillis: now,

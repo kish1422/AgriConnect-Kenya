@@ -123,8 +123,8 @@ data class AdminBatchDoc(
 }
 
 /**
- * Strictly privacy-scrubbed public catalog document.
- * ZERO farmer fields exist on this class or its Firestore rule allowlist.
+ * Public catalog document. For direct farmer listings, only public farm provenance
+ * (farmName, farmerCounty, farmerCoversDelivery) is stored — NEVER phone, email, ID, or farm-gate cost.
  */
 @Keep
 @IgnoreExtraProperties
@@ -138,6 +138,12 @@ data class PublicCatalogDoc(
     val availableQuantity: Double = 0.0,
     val shortDescription: String = "",
     val imageDataUrl: String? = null,
+    val farmerUid: String? = null,
+    val farmName: String? = null,
+    val farmerCounty: String? = null,
+    val farmerCoversDelivery: Boolean = false,
+    val verificationStatus: String = "VERIFIED",
+    val farmerListing: Boolean = false,
     val active: Boolean = false,
     @ServerTimestamp val publishedAt: Timestamp? = null,
     @ServerTimestamp val updatedAt: Timestamp? = null,
@@ -163,6 +169,12 @@ data class PublicCatalogDoc(
             },
             imageDataUrl = imageDataUrl,
             shortDescription = shortDescription,
+            farmerUid = farmerUid,
+            farmName = farmName,
+            farmerCounty = farmerCounty,
+            farmerCoversDelivery = farmerCoversDelivery,
+            verificationStatus = verificationStatus,
+            farmerListing = farmerListing,
         )
     }
 }

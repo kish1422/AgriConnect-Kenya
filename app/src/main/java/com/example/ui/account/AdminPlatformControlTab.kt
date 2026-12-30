@@ -60,6 +60,7 @@ fun AdminPlatformControlContent(
     integrationConfigs: Map<String, IntegrationConfigDoc>,
     isBusy: Boolean,
     onToggleLiveMode: (Boolean) -> Unit,
+    onToggleSmsNotifications: (Boolean) -> Unit = {},
     onSaveVaultEndpoint: (String) -> Unit,
     onSaveIntegration: (
         integration: BackendIntegration,
@@ -159,6 +160,13 @@ fun AdminPlatformControlContent(
                 }
             }
         }
+
+        // 1b. SUPER ADMIN EMAIL-FIRST / SMS ORDER NOTIFICATION SWITCH
+        SuperAdminSmsToggleCard(
+            smsEnabled = platformConfig.smsNotificationsEnabled,
+            isBusy = isBusy,
+            onToggleSms = onToggleSmsNotifications,
+        )
 
         // 2. ZERO-TRUST BACKEND SECRET VAULT ENDPOINT
         Surface(

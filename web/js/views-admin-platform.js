@@ -11,6 +11,7 @@ export function renderAdminPlatformTab(state) {
 
   const pCfg = state.platformConfig || {};
   const liveOn = pCfg.liveModeEnabled !== false;
+  const smsOn = Boolean(pCfg.smsNotificationsEnabled);
   const vaultUrl = String(pCfg.vaultEndpointUrl || "");
   const vaultConnected = vaultUrl.startsWith("https://");
   const configs = state.integrationConfigs || {};
@@ -134,6 +135,29 @@ export function renderAdminPlatformTab(state) {
           </button>
         </div>
         <p class="muted small">Note: Invoices stay marked 'NOT AN eTIMS TAX INVOICE' until live KRA eTIMS verification is active on the server.</p>
+      </div>
+
+      <div class="card" style="border-color: ${smsOn ? "var(--forest)" : "var(--line)"};">
+        <div class="row-between" style="flex-wrap: wrap; align-items: flex-start;">
+          <div style="flex: 1; min-width: 220px;">
+            <h3>SMS Order Notifications (Super Admin)</h3>
+            <p class="muted small">
+              ${
+                smsOn
+                  ? "ON — New orders queue both Email & SMS alerts to farmers."
+                  : "OFF — Email-first mode active. Switch ON once your SMS gateway is integrated."
+              }
+            </p>
+          </div>
+          <button
+            type="button"
+            class="btn ${smsOn ? "btn-outline" : "btn-primary"} btn-sm"
+            data-action="toggle-sms-mode"
+            data-next="${smsOn ? "false" : "true"}"
+          >
+            ${smsOn ? "Turn SMS OFF" : "Turn SMS ON"}
+          </button>
+        </div>
       </div>
 
       <form id="vault-endpoint-form" class="card" novalidate>

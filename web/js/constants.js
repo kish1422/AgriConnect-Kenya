@@ -20,6 +20,9 @@ export const COLLECTIONS = {
   PLATFORM_CONFIG: "platform_config",
   INTEGRATION_CONFIGS: "integration_configs",
   ADMIN_AUDIT_LOGS: "admin_audit_logs",
+  FARMER_ORDER_ALLOCATIONS: "farmer_order_allocations",
+  PAYMENT_CLAIMS: "payment_claims",
+  NOTIFICATION_OUTBOX: "notification_outbox",
 };
 
 export const BACKEND_INTEGRATIONS = [

@@ -53,6 +53,9 @@ import com.example.data.firestore.SupportTicketDoc
 import com.example.data.firestore.TaxFilingDateDoc
 import com.example.data.firestore.TradeRepository
 import com.example.data.firestore.UserAccountDoc
+import com.example.data.firestore.FarmerOrderAllocationDoc
+import com.example.data.firestore.PaymentClaimChannel
+import com.example.data.firestore.PaymentClaimDoc
 import com.example.domain.analytics.AnalyticsEngine
 import com.example.domain.analytics.EveningReportSummary
 import com.example.domain.analytics.MonthlyReportSummary
@@ -129,6 +132,12 @@ sealed interface PortalDataState {
         val platformConfig: PlatformConfigDoc = PlatformConfigDoc(),
         val integrationConfigs: Map<String, IntegrationConfigDoc> = emptyMap(),
         val catalogProducts: List<PublicCatalogDoc> = emptyList(),
+        val myCatalogListings: List<PublicCatalogDoc> = emptyList(),
+        val farmerAllocations: List<FarmerOrderAllocationDoc> = emptyList(),
+        val buyerAllocations: List<FarmerOrderAllocationDoc> = emptyList(),
+        val allAllocations: List<FarmerOrderAllocationDoc> = emptyList(),
+        val buyerPaymentClaims: List<PaymentClaimDoc> = emptyList(),
+        val allPaymentClaims: List<PaymentClaimDoc> = emptyList(),
     ) : PortalDataState
     data class Error(val message: String) : PortalDataState
 }
@@ -248,8 +257,19 @@ class AccountViewModel(
             } else {
                 flowOf(emptyList())
             }
-            val supplyWithCatalogFlow = combine(supplyFlow, catalogFlow) { supply, catalog ->
-                supply.copy(catalogProducts = catalog)
+            val extraMarketplaceFlow = combine(
+                catalogFlow,
+                if (canOrders || canPayments || canAnalytics) orderRepository.observeAllAllocationsForAdmin() else flowOf(emptyList()),
+                if (canPayments || canOrders || canAnalytics) orderRepository.observeAllPaymentClaimsForAdmin() else flowOf(emptyList()),
+            ) { catalog, allAllocs, allClaims ->
+                Triple(catalog, allAllocs, allClaims)
+            }
+            val supplyWithCatalogFlow = combine(supplyFlow, extraMarketplaceFlow) { supply, (catalog, allAllocs, allClaims) ->
+                supply.copy(
+                    catalogProducts = catalog,
+                    allAllocations = allAllocs,
+                    allPaymentClaims = allClaims,
+                )
             }
 
             combine(supplyWithCatalogFlow, ordersFlow, paymentFlow, reportFlow, extraAdminFlow) { supply, (allOrders, allComplaints), pay, rep, extra ->
@@ -282,29 +302,39 @@ class AccountViewModel(
                     platformConfig = extra.platformConfig,
                     integrationConfigs = extra.integrationConfigs,
                     catalogProducts = supply.catalogProducts,
+                    allAllocations = supply.allAllocations,
+                    allPaymentClaims = supply.allPaymentClaims,
                 ) as PortalDataState
             }
         } else if (account?.parsedRole == SelectableRole.FARMER) {
-            // Strict privacy: ZERO order, payment, invoice, receipt, or credit-note listeners for farmers.
-            tradeRepository.observeMySubmissions(currentUserId).flatMapLatest { mySubmissions ->
-                flowOf(
-                    PortalDataState.Ready(
-                        isAdmin = false,
-                        userAccount = account,
-                        farmerProfile = farmer,
-                        buyerProfile = buyer,
-                        allFarmers = emptyList(),
-                        allBuyers = emptyList(),
-                        mySubmissions = mySubmissions,
-                    ) as PortalDataState
-                )
+            // Strict privacy: farmer sees ONLY own submissions, own direct listings, and own order allocations (ZERO buyer phone/email!).
+            combine(
+                tradeRepository.observeMySubmissions(currentUserId),
+                tradeRepository.observeMyCatalogListings(currentUserId),
+                orderRepository.observeFarmerAllocations(currentUserId),
+            ) { mySubmissions, myListings, myAllocs ->
+                PortalDataState.Ready(
+                    isAdmin = false,
+                    userAccount = account,
+                    farmerProfile = farmer,
+                    buyerProfile = buyer,
+                    allFarmers = emptyList(),
+                    allBuyers = emptyList(),
+                    mySubmissions = mySubmissions,
+                    myCatalogListings = myListings,
+                    farmerAllocations = myAllocs,
+                ) as PortalDataState
             }
         } else if (account?.parsedRole == SelectableRole.BUYER) {
             val buyerOrdersFlow = combine(
                 orderRepository.observeBuyerOrders(currentUserId),
                 orderRepository.observeBuyerNotifications(currentUserId),
                 orderRepository.observeBuyerComplaints(currentUserId),
-            ) { orders, notifs, complaints -> Triple(orders, notifs, complaints) }
+                orderRepository.observeBuyerAllocations(currentUserId),
+                orderRepository.observeBuyerPaymentClaims(currentUserId),
+            ) { orders, notifs, complaints, allocs, claims ->
+                BuyerOrdersBundle(orders, notifs, complaints, allocs, claims)
+            }
             val buyerPaymentFlow = combine(
                 paymentRepository.observeCompanyPaymentConfig(),
                 paymentRepository.observeBuyerTransactions(currentUserId),
@@ -315,7 +345,7 @@ class AccountViewModel(
                 PaymentBundle(config, txs, invoices, receipts, creditNotes)
             }
 
-            combine(buyerOrdersFlow, buyerPaymentFlow) { (orders, notifs, complaints), pay ->
+            combine(buyerOrdersFlow, buyerPaymentFlow) { b, pay ->
                 PortalDataState.Ready(
                     isAdmin = false,
                     userAccount = account,
@@ -323,9 +353,11 @@ class AccountViewModel(
                     buyerProfile = buyer,
                     allFarmers = emptyList(),
                     allBuyers = emptyList(),
-                    buyerOrders = orders,
-                    buyerNotifications = notifs,
-                    buyerComplaints = complaints,
+                    buyerOrders = b.orders,
+                    buyerNotifications = b.notifications,
+                    buyerComplaints = b.complaints,
+                    buyerAllocations = b.allocations,
+                    buyerPaymentClaims = b.claims,
                     paymentConfig = pay.config,
                     buyerTransactions = pay.transactions,
                     buyerInvoices = pay.invoices,
@@ -1533,6 +1565,262 @@ class AccountViewModel(
         }
     }
 
+    // --- NEW MARKETPLACE, ALLOCATION, CLAIMS, BANK & SMS TOGGLE ACTIONS ---
+    fun publishFarmerProduct(
+        existingListingId: String? = null,
+        farmName: String,
+        farmerCounty: String,
+        name: String,
+        category: ProduceCategory,
+        grade: ProduceGrade,
+        unit: String,
+        priceKsh: Int,
+        availableQuantity: Double,
+        shortDescription: String,
+        farmerCoversDelivery: Boolean,
+        imageDataUrl: String?,
+        onSaved: () -> Unit = {},
+    ) {
+        viewModelScope.launch {
+            _isBusy.value = true
+            _feedback.value = null
+            try {
+                tradeRepository.publishFarmerProduct(
+                    existingListingId = existingListingId,
+                    farmName = farmName,
+                    farmerCounty = farmerCounty,
+                    name = name,
+                    category = category,
+                    grade = grade,
+                    unit = unit,
+                    priceKsh = priceKsh,
+                    availableQuantity = availableQuantity,
+                    shortDescription = shortDescription,
+                    farmerCoversDelivery = farmerCoversDelivery,
+                    imageDataUrl = imageDataUrl,
+                ).fold(
+                    onSuccess = {
+                        _feedback.value = AccountActionFeedback("Product published live to the marketplace! Pending admin verification badge.", false)
+                        onSaved()
+                    },
+                    onFailure = { err ->
+                        _feedback.value = AccountActionFeedback(err.message ?: "Could not publish product.", true)
+                    },
+                )
+            } finally {
+                _isBusy.value = false
+            }
+        }
+    }
+
+    fun setProductVerificationStatus(listingId: String, name: String, newStatus: String, active: Boolean) {
+        viewModelScope.launch {
+            _isBusy.value = true
+            _feedback.value = null
+            try {
+                tradeRepository.setProductVerificationStatus(listingId, newStatus, active).fold(
+                    onSuccess = {
+                        _feedback.value = AccountActionFeedback("$name marked $newStatus.", false)
+                    },
+                    onFailure = { err ->
+                        _feedback.value = AccountActionFeedback(err.message ?: "Could not update product status.", true)
+                    },
+                )
+            } finally {
+                _isBusy.value = false
+            }
+        }
+    }
+
+    fun respondToFarmerAllocation(allocation: FarmerOrderAllocationDoc, accept: Boolean, refusalReason: String = "") {
+        viewModelScope.launch {
+            _isBusy.value = true
+            _feedback.value = null
+            try {
+                orderRepository.respondToAllocation(allocation, accept, refusalReason).fold(
+                    onSuccess = {
+                        val msg = if (accept) {
+                            "Order ${allocation.orderId} accepted! Your settlement invoice is ready to download."
+                        } else {
+                            "Order ${allocation.orderId} refused. Buyer will be notified to choose another option."
+                        }
+                        _feedback.value = AccountActionFeedback(msg, false)
+                    },
+                    onFailure = { err ->
+                        _feedback.value = AccountActionFeedback(err.message ?: "Could not respond to order.", true)
+                    },
+                )
+            } finally {
+                _isBusy.value = false
+            }
+        }
+    }
+
+    fun cancelRefusedAllocation(allocation: FarmerOrderAllocationDoc) {
+        viewModelScope.launch {
+            _isBusy.value = true
+            _feedback.value = null
+            try {
+                orderRepository.cancelRefusedAllocation(allocation).fold(
+                    onSuccess = {
+                        _feedback.value = AccountActionFeedback("Refused item from ${allocation.farmName} removed from your order.", false)
+                    },
+                    onFailure = { err ->
+                        _feedback.value = AccountActionFeedback(err.message ?: "Could not remove refused item.", true)
+                    },
+                )
+            } finally {
+                _isBusy.value = false
+            }
+        }
+    }
+
+    fun markAllocationPayoutPaid(allocation: FarmerOrderAllocationDoc, payoutRef: String) {
+        viewModelScope.launch {
+            _isBusy.value = true
+            _feedback.value = null
+            try {
+                orderRepository.markAllocationPayoutPaid(allocation, payoutRef).fold(
+                    onSuccess = {
+                        _feedback.value = AccountActionFeedback("Payout marked PAID for ${allocation.farmName} (Ref: $payoutRef).", false)
+                    },
+                    onFailure = { err ->
+                        _feedback.value = AccountActionFeedback(err.message ?: "Could not mark payout paid.", true)
+                    },
+                )
+            } finally {
+                _isBusy.value = false
+            }
+        }
+    }
+
+    fun submitPaymentClaim(
+        orderId: String,
+        buyerName: String,
+        channel: PaymentClaimChannel,
+        amountKsh: Long,
+        mpesaMessage: String? = null,
+        chequeNumber: String? = null,
+        bankName: String? = null,
+        bankAccountNumber: String? = null,
+        bankBranch: String? = null,
+    ) {
+        viewModelScope.launch {
+            _isBusy.value = true
+            _feedback.value = null
+            try {
+                orderRepository.submitPaymentClaim(
+                    orderId = orderId,
+                    buyerName = buyerName,
+                    channel = channel,
+                    amountKsh = amountKsh,
+                    mpesaMessage = mpesaMessage,
+                    chequeNumber = chequeNumber,
+                    bankName = bankName,
+                    bankAccountNumber = bankAccountNumber,
+                    bankBranch = bankBranch,
+                ).fold(
+                    onSuccess = { code ->
+                        val extra = if (!code.isNullOrBlank()) " (Detected M-Pesa code: $code)" else ""
+                        _feedback.value = AccountActionFeedback("Payment claim submitted for tracking$extra.", false)
+                    },
+                    onFailure = { err ->
+                        _feedback.value = AccountActionFeedback(err.message ?: "Could not submit payment claim.", true)
+                    },
+                )
+            } finally {
+                _isBusy.value = false
+            }
+        }
+    }
+
+    fun reviewPaymentClaim(claim: PaymentClaimDoc, confirm: Boolean, note: String) {
+        viewModelScope.launch {
+            _isBusy.value = true
+            _feedback.value = null
+            try {
+                orderRepository.reviewPaymentClaim(claim, confirm, note).fold(
+                    onSuccess = {
+                        _feedback.value = AccountActionFeedback("Payment claim ${if (confirm) "confirmed" else "rejected"}.", false)
+                    },
+                    onFailure = { err ->
+                        _feedback.value = AccountActionFeedback(err.message ?: "Could not review claim.", true)
+                    },
+                )
+            } finally {
+                _isBusy.value = false
+            }
+        }
+    }
+
+    fun relabelOrderPaymentStatus(order: BuyerOrderDoc, markAsPaid: Boolean, reference: String, note: String) {
+        viewModelScope.launch {
+            _isBusy.value = true
+            _feedback.value = null
+            try {
+                orderRepository.relabelOrderPaymentStatus(order, markAsPaid, reference, note).fold(
+                    onSuccess = {
+                        _feedback.value = AccountActionFeedback("Order ${order.orderId} relabeled as ${if (markAsPaid) "PAID" else "UNPAID"}.", false)
+                    },
+                    onFailure = { err ->
+                        _feedback.value = AccountActionFeedback(err.message ?: "Could not relabel payment status.", true)
+                    },
+                )
+            } finally {
+                _isBusy.value = false
+            }
+        }
+    }
+
+    fun saveBuyerCompanyBankDetails(bankName: String, accountName: String, accountNumber: String, branch: String) {
+        viewModelScope.launch {
+            _isBusy.value = true
+            _feedback.value = null
+            try {
+                repository.saveBuyerCompanyBankDetails(bankName, accountName, accountNumber, branch).fold(
+                    onSuccess = {
+                        _feedback.value = AccountActionFeedback("Company bank details saved for cheque payments.", false)
+                    },
+                    onFailure = { err ->
+                        _feedback.value = AccountActionFeedback(err.message ?: "Could not save bank details.", true)
+                    },
+                )
+            } finally {
+                _isBusy.value = false
+            }
+        }
+    }
+
+    fun toggleSmsNotifications(enabled: Boolean) {
+        viewModelScope.launch {
+            _isBusy.value = true
+            _feedback.value = null
+            try {
+                platformConfigRepository.setSmsNotificationsEnabled(enabled).fold(
+                    onSuccess = {
+                        _feedback.value = AccountActionFeedback(
+                            if (enabled) "SMS notifications ENABLED for farmer orders." else "SMS notifications DISABLED (email-first active).",
+                            false,
+                        )
+                    },
+                    onFailure = { err ->
+                        _feedback.value = AccountActionFeedback(err.message ?: "Could not update SMS toggle.", true)
+                    },
+                )
+            } finally {
+                _isBusy.value = false
+            }
+        }
+    }
+
+    private data class BuyerOrdersBundle(
+        val orders: List<BuyerOrderDoc>,
+        val notifications: List<BuyerNotificationDoc>,
+        val complaints: List<BuyerComplaintDoc>,
+        val allocations: List<FarmerOrderAllocationDoc>,
+        val claims: List<PaymentClaimDoc>,
+    )
+
     private data class AdminSupplyBundle(
         val farmers: List<FarmerProfileDoc>,
         val buyers: List<BuyerProfileDoc>,
@@ -1540,6 +1828,8 @@ class AccountViewModel(
         val batches: List<AdminBatchDoc>,
         val targetMargin: Double,
         val catalogProducts: List<PublicCatalogDoc> = emptyList(),
+        val allAllocations: List<FarmerOrderAllocationDoc> = emptyList(),
+        val allPaymentClaims: List<PaymentClaimDoc> = emptyList(),
     )
 
     private data class PaymentBundle(

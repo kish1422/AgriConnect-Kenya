@@ -142,6 +142,15 @@ data class BuyerOrderDoc(
     val paymentReference: String? = null,
     val statusHistory: List<OrderStatusHistoryDoc> = emptyList(),
     val stockRestored: Boolean = false,
+    val itemsSubtotalKsh: Long = 0L,
+    val deliveryFeeKsh: Long = 0L,
+    val deliveryBreakdown: List<DeliveryBreakdownDoc> = emptyList(),
+    val farmerUids: List<String> = emptyList(),
+    val allFarmersAccepted: Boolean = false,
+    val hasFarmerRefusal: Boolean = false,
+    val commissionTotalKsh: Long = 0L,
+    val chequeBankDetails: ChequeBankDetailsDoc? = null,
+    val relabelNote: String? = null,
     @ServerTimestamp val createdAt: Timestamp? = null,
     @ServerTimestamp val updatedAt: Timestamp? = null,
 ) {
@@ -157,6 +166,8 @@ data class BuyerOrderDoc(
         get() = PaymentChannel.safeParse(paymentChannel)
     val effectiveBalanceDueKsh: Long
         get() = ((totalKsh - creditedAmountKsh).coerceAtLeast(0L) - paidAmountKsh).coerceAtLeast(0L)
+    val effectiveSubtotalKsh: Long
+        get() = if (itemsSubtotalKsh > 0L) itemsSubtotalKsh else (totalKsh - deliveryFeeKsh).coerceAtLeast(0L)
 }
 
 @Keep

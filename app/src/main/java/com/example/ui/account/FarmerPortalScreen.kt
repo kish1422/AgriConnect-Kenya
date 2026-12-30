@@ -58,8 +58,10 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import com.example.R
 import com.example.data.firestore.FarmerApprovalStatus
+import com.example.data.firestore.FarmerOrderAllocationDoc
 import com.example.data.firestore.FarmerProfileDoc
 import com.example.data.firestore.FarmerSubmissionDoc
+import com.example.data.firestore.PublicCatalogDoc
 import com.example.domain.model.ProduceCategory
 import com.example.domain.model.ProduceGrade
 import com.example.domain.util.KenyaFormatters
@@ -124,6 +126,23 @@ fun FarmerPortalScreen(
         imageDataUrl: String?,
         onSuccessClear: () -> Unit,
     ) -> Unit,
+    myCatalogListings: List<PublicCatalogDoc> = emptyList(),
+    farmerAllocations: List<FarmerOrderAllocationDoc> = emptyList(),
+    onPublishDirectProduct: (
+        farmName: String,
+        county: String,
+        name: String,
+        category: ProduceCategory,
+        grade: ProduceGrade,
+        unit: String,
+        priceKsh: Int,
+        quantity: Double,
+        shortDescription: String,
+        farmerCoversDelivery: Boolean,
+        imageDataUrl: String?,
+    ) -> Unit = { _, _, _, _, _, _, _, _, _, _, _ -> },
+    onRespondToAllocation: (FarmerOrderAllocationDoc, Boolean, String) -> Unit = { _, _, _ -> },
+    onOpenGuides: () -> Unit = {},
     onBackHome: () -> Unit,
     onSignOut: () -> Unit,
 ) {
@@ -222,12 +241,34 @@ fun FarmerPortalScreen(
                     Tab(
                         selected = selectedTab == 1,
                         onClick = { selectedTab = 1 },
-                        text = { Text("${stringResource(R.string.farmer_tab_produce)} (${submissions.size})") },
+                        text = { Text("${stringResource(R.string.farmer_tab_produce)} (${myCatalogListings.size + submissions.size})") },
                         modifier = Modifier.testTag("farmer_tab_produce"),
+                    )
+                    Tab(
+                        selected = selectedTab == 2,
+                        onClick = { selectedTab = 2 },
+                        text = { Text("Orders (${farmerAllocations.size})") },
+                        modifier = Modifier.testTag("farmer_tab_orders"),
                     )
                 }
 
-                if (selectedTab == 1) {
+                if (selectedTab == 2) {
+                    FarmerOrdersSection(
+                        allocations = farmerAllocations,
+                        isBusy = isBusy,
+                        onAccept = { alloc -> onRespondToAllocation(alloc, true, "") },
+                        onRefuse = { alloc, reason -> onRespondToAllocation(alloc, false, reason) },
+                    )
+                } else if (selectedTab == 1) {
+                    if (isApproved && existingProfile != null) {
+                        FarmerDirectListingCard(
+                            farmerProfile = existingProfile,
+                            myListings = myCatalogListings,
+                            isBusy = isBusy,
+                            onPublish = onPublishDirectProduct,
+                            onOpenGuides = onOpenGuides,
+                        )
+                    }
                     FarmerProduceSection(
                         isApproved = isApproved,
                         defaultCounty = county,

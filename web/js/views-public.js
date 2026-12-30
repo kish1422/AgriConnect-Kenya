@@ -7,6 +7,7 @@ import {
   formatKsh,
   formatQty,
 } from "./constants.js";
+import { calculateCartDelivery } from "./delivery.js";
 
 function gradeBadgeLabel(grade) {
   const g = String(grade || "STANDARD").toUpperCase();
@@ -78,9 +79,18 @@ export function renderHomeView(state) {
               </div>
               <div class="product-body">
                 <h3 class="product-name" data-action="open-product" data-id="${escapeHtml(item.id)}">${escapeHtml(item.name)}</h3>
-                <p class="product-meta">${escapeHtml(categoryLabel(item.category))} · ${formatQty(stock)} ${escapeHtml(item.unit)} avail.</p>
+                <p class="product-meta">
+                  ${item.farmName ? `<strong>${escapeHtml(item.farmName)}</strong>${item.farmerCounty ? ` (${escapeHtml(item.farmerCounty)})` : ""} · ` : ""}${escapeHtml(categoryLabel(item.category))} · ${formatQty(stock)} ${escapeHtml(item.unit)} avail.
+                </p>
+                <div class="row-wrap" style="gap: 4px; margin: 4px 0;">
+                  <span class="badge ${item.farmerCoversDelivery ? "badge-green" : "badge-neutral"}">${item.farmerCoversDelivery ? "Free Delivery" : "Auto Delivery"}</span>
+                  <span class="badge ${item.verificationStatus === "PENDING_VERIFICATION" ? "badge-amber" : "badge-green"}">${item.verificationStatus === "PENDING_VERIFICATION" ? "Pending Check" : "Verified"}</span>
+                </div>
                 <p class="product-price">KSh ${formatKsh(item.approvedPriceKsh)} <span class="product-unit">/ ${escapeHtml(item.unit)}</span></p>
-                <button type="button" class="btn btn-primary btn-sm btn-block" data-action="quick-add" data-id="${escapeHtml(item.id)}">Add to Cart</button>
+                <div class="row" style="gap: 6px; margin-top: 6px;">
+                  <button type="button" class="btn btn-gold btn-sm" style="flex: 1;" data-action="order-now" data-id="${escapeHtml(item.id)}">Order Now</button>
+                  <button type="button" class="btn btn-primary btn-sm" style="flex: 1;" data-action="quick-add" data-id="${escapeHtml(item.id)}">Add to Cart</button>
+                </div>
               </div>
             </article>
           `;
@@ -113,6 +123,8 @@ export function renderHomeView(state) {
         <p>Browse quality-checked produce uploaded by verified Kenyan farmers, order directly from your phone, and track every delivery step in real time.</p>
         <div class="hero-cta-row">
           <button type="button" class="btn btn-gold" data-action="scroll-catalog">Shop Fresh Produce</button>
+          <button type="button" class="btn btn-primary" data-action="open-order-bot">Smart Order Bot</button>
+          <button type="button" class="btn btn-outline" data-action="open-guides">Farming Guides</button>
           <button type="button" class="btn btn-outline" data-action="${isSignedIn ? "nav-portal" : "open-auth"}" data-mode="signup">
             ${isSignedIn ? "Open My Portal" : "Join as Buyer or Farmer"}
           </button>
@@ -238,12 +250,13 @@ export function renderProductModalHtml(product, state) {
         <div class="card-subtle small">
           Verified after farmer upload and quality inspection before listing live.
         </div>
-        <form id="product-add-form" class="row" data-product-id="${escapeHtml(product.id)}" novalidate>
-          <div class="field" style="width: 120px;">
+        <form id="product-add-form" class="row" data-product-id="${escapeHtml(product.id)}" novalidate style="gap: 8px; flex-wrap: wrap;">
+          <div class="field" style="width: 110px;">
             <label for="detail-qty">Quantity</label>
-            <input id="detail-qty" name="quantity" type="number" class="input" min="1" max="${maxQty}" value="1" required />
+            <input id="detail-qty" name="quantity" type="number" inputmode="decimal" class="input" min="1" max="${maxQty}" value="1" required />
           </div>
-          <button type="submit" class="btn btn-primary" style="flex: 1; margin-top: 20px;">Add to Cart</button>
+          <button type="submit" name="intent" value="cart" class="btn btn-primary" style="flex: 1; margin-top: 20px;">Add to Cart</button>
+          <button type="submit" name="intent" value="order_now" class="btn btn-gold" style="flex: 1; margin-top: 20px;">Order Now</button>
         </form>
       </div>
     </div>
@@ -251,29 +264,51 @@ export function renderProductModalHtml(product, state) {
 }
 
 export function renderCartModalHtml(state) {
-  const subtotal = state.cart.reduce(
-    (sum, item) => sum + Math.round(Number(item.listing.approvedPriceKsh || 0)) * Number(item.quantity || 0),
-    0
-  );
   const canPayAfterDelivery = Boolean(state.buyerProfile?.allowPayAfterDelivery);
-  const defaultCounty = state.buyerProfile?.county || "Nairobi";
+  const defaultCounty = state.checkoutCounty || state.buyerProfile?.county || "Nairobi";
   const defaultPhone = state.buyerProfile?.phoneE164 || "";
   const cfg = state.paymentConfig;
+  const bp = state.buyerProfile || {};
+
+  const deliveryCalc = calculateCartDelivery(
+    state.cart.map((item) => ({
+      ...item.listing,
+      unitPriceKsh: Math.round(Number(item.listing.approvedPriceKsh || 0)),
+      quantity: Number(item.quantity || 0),
+    })),
+    defaultCounty
+  );
+  const subtotal = deliveryCalc.itemsSubtotalKsh;
+  const deliveryFee = deliveryCalc.totalBuyerDeliveryFeeKsh;
+  const grandTotal = deliveryCalc.grandTotalKsh;
 
   const linesHtml = state.cart.length
     ? state.cart
         .map((item) => {
           const lineTotal = Math.round(Number(item.listing.approvedPriceKsh || 0)) * Number(item.quantity || 0);
           return `
-            <div class="card-subtle row-between">
+            <div class="card-subtle row-between" style="flex-wrap: wrap; gap: 8px;">
               <div style="min-width: 0; flex: 1;">
                 <p class="bold">${escapeHtml(item.listing.name)}</p>
-                <p class="muted small">KSh ${formatKsh(item.listing.approvedPriceKsh)} / ${escapeHtml(item.listing.unit)} · ${escapeHtml(gradeBadgeLabel(item.listing.grade))}</p>
+                <p class="muted small">
+                  ${item.listing.farmName ? `${escapeHtml(item.listing.farmName)} (${escapeHtml(item.listing.farmerCounty || "Nairobi")}) · ` : ""}
+                  KSh ${formatKsh(item.listing.approvedPriceKsh)} / ${escapeHtml(item.listing.unit)} · ${item.listing.farmerCoversDelivery ? "Free Delivery" : "Buyer Pays Delivery"}
+                </p>
                 <p class="small bold" style="color: var(--forest); margin-top: 2px;">Line: KSh ${formatKsh(lineTotal)}</p>
               </div>
-              <div class="row">
+              <div class="row" style="gap: 4px; align-items: center;">
                 <button type="button" class="btn btn-outline btn-sm" data-action="cart-dec" data-id="${escapeHtml(item.listing.id)}" aria-label="Decrease quantity">−</button>
-                <span class="bold" style="min-width: 24px; text-align: center;">${Number(item.quantity || 0)}</span>
+                <input
+                  type="number"
+                  inputmode="decimal"
+                  min="1"
+                  class="input"
+                  data-action="cart-qty-input"
+                  data-id="${escapeHtml(item.listing.id)}"
+                  value="${Number(item.quantity || 1)}"
+                  aria-label="Quantity for ${escapeHtml(item.listing.name)}"
+                  style="width: 68px; text-align: center; padding: 6px;"
+                />
                 <button type="button" class="btn btn-outline btn-sm" data-action="cart-inc" data-id="${escapeHtml(item.listing.id)}" aria-label="Increase quantity">+</button>
                 <button type="button" class="btn btn-danger-outline btn-sm" data-action="cart-remove" data-id="${escapeHtml(item.listing.id)}" aria-label="Remove item">×</button>
               </div>
@@ -282,6 +317,16 @@ export function renderCartModalHtml(state) {
         })
         .join("")
     : `<div class="card-subtle" style="text-align: center; padding: 20px;"><p class="muted">Your cart is empty. Browse fresh produce to add items.</p></div>`;
+
+  const breakdownHtml = deliveryCalc.groups
+    .map(
+      (g) => `
+      <div class="row-between small">
+        <span>${escapeHtml(g.farmName)} (${escapeHtml(g.originCounty)} → ${escapeHtml(defaultCounty)}, ~${g.distanceKm} km, ${g.totalWeightKg} kg${g.bulkDiscountPercent > 0 ? `, -${g.bulkDiscountPercent}% bulk` : ""})</span>
+        <strong>${g.farmerCoversDelivery ? "FREE" : `KSh ${formatKsh(g.buyerDeliveryFeeKsh)}`}</strong>
+      </div>`
+    )
+    .join("");
 
   const countyOptions = KENYAN_COUNTIES.map(
     (c) => `<option value="${escapeHtml(c)}" ${c === defaultCounty ? "selected" : ""}>${escapeHtml(c)}</option>`
@@ -298,7 +343,7 @@ export function renderCartModalHtml(state) {
     `
     : `
       <div class="card-subtle small">
-        Paybill and delivery instructions are confirmed in your Buyer Orders panel after placing your order.
+        Paybill and invoice downloads appear inside your Buyer Orders detail screen. Invoices issue once ALL farmers accept.
       </div>
     `;
 
@@ -315,9 +360,14 @@ export function renderCartModalHtml(state) {
         ${
           state.cart.length
             ? `
-          <div class="row-between" style="padding: 8px 0; border-top: 1px solid var(--line); border-bottom: 1px solid var(--line);">
-            <span class="bold">Order Subtotal</span>
-            <span style="font-size: 1.25rem; font-weight: 800; color: var(--forest);">KSh ${formatKsh(subtotal)}</span>
+          <div class="card-subtle stack" style="gap: 6px; border-color: var(--forest);">
+            <div class="row-between small"><span>Items Subtotal</span><strong>KSh ${formatKsh(subtotal)}</strong></div>
+            ${breakdownHtml}
+            <div class="row-between small"><span>Gross Delivery Fee</span><strong>${deliveryFee === 0 ? "FREE (covered by farmer)" : `KSh ${formatKsh(deliveryFee)}`}</strong></div>
+            <div class="row-between" style="border-top: 1px solid var(--line); padding-top: 6px;">
+              <span class="bold">Grand Total</span>
+              <span style="font-size: 1.25rem; font-weight: 800; color: var(--forest);">KSh ${formatKsh(grandTotal)}</span>
+            </div>
           </div>
 
           ${
@@ -340,8 +390,8 @@ export function renderCartModalHtml(state) {
                   <input id="co-address" name="deliveryAddress" class="input" placeholder="Estate, street, building or town" required />
                 </div>
                 <div class="field">
-                  <label for="co-county">County</label>
-                  <select id="co-county" name="deliveryCounty" class="select">${countyOptions}</select>
+                  <label for="co-county">Delivery County (auto-recalculates delivery)</label>
+                  <select id="co-county" name="deliveryCounty" class="select" data-action="checkout-county-change">${countyOptions}</select>
                 </div>
                 <div class="field">
                   <label for="co-phone">Kenyan Phone</label>
@@ -368,7 +418,17 @@ export function renderCartModalHtml(state) {
                   <select id="co-channel" name="paymentChannel" class="select">
                     <option value="MPESA_PAYBILL">M-Pesa Paybill</option>
                     <option value="BANK_TRANSFER">Bank Transfer</option>
+                    <option value="COMPANY_CHEQUE">Company Cheque</option>
                   </select>
+                </div>
+              </div>
+              <div class="card-subtle stack" style="gap: 6px;">
+                <p class="small bold">Company Cheque Bank Details (Optional)</p>
+                <div class="form-grid">
+                  <input name="chequeBankName" class="input" placeholder="Bank Name" value="${escapeHtml(bp.companyBankName || "")}" />
+                  <input name="chequeAccountName" class="input" placeholder="Account Name" value="${escapeHtml(bp.companyBankAccountName || "")}" />
+                  <input name="chequeAccountNumber" class="input" placeholder="Account Number" value="${escapeHtml(bp.companyBankAccountNumber || "")}" />
+                  <input name="chequeBranch" class="input" placeholder="Branch" value="${escapeHtml(bp.companyBankBranch || "")}" />
                 </div>
               </div>
               <div class="field">
@@ -377,7 +437,7 @@ export function renderCartModalHtml(state) {
               </div>
               ${paymentInstructionsHtml}
               <button type="submit" class="btn btn-primary btn-block" ${state.busy ? "disabled" : ""}>
-                ${state.busy ? "Placing Order…" : `Place Order — KSh ${formatKsh(subtotal)}`}
+                ${state.busy ? "Placing Order…" : `Place Order — KSh ${formatKsh(grandTotal)}`}
               </button>
             </form>
           `
